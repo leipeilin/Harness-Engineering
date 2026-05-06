@@ -1,0 +1,159 @@
+# Harness Engineering —— 9-Gate 工作流唯一事实源
+#
+# 本文件定义 9 个 Gate 的基本属性与主路径前向跃迁（forward_edges）。
+# Orchestrator 启动时加载本文件 + config/contracts/*.yaml，进行三步 lint：
+#   齐备性 → JSON Schema (schemas/workflow.schema.json) → 交叉引用。
+#
+# MVP 范围：仅声明 forward_edges 主路径；rewind_edges / conflict_rules 留空，
+# 留给后续迭代（跨阶段回退、冲突裁决）。
+
+version: "1.0.0"
+
+stages:
+  - id: G0_Intake
+    title: 需求接入
+    default_owner: Planner
+    required_artifacts: []
+    produced_artifacts:
+      - requirement.txt
+    pass_criteria:
+      - 需求文本已入库且 task 行已创建
+
+  - id: G1_Plan
+    title: 任务卡冻结
+    default_owner: Planner
+    required_artifacts:
+      - requirement.txt
+    produced_artifacts:
+      - taskcard.json
+    pass_criteria:
+      - taskcard.json 合法且含 id/title/write_scope/acceptance_criteria
+
+  - id: G2_Arch
+    title: 架构设计
+    default_owner: Architect
+    required_artifacts:
+      - taskcard.json
+    produced_artifacts:
+      - spec.md
+      - interfaces.yaml
+      - feasibility.md
+    pass_criteria:
+      - spec.md 通过 scripts/validate_spec.py
+      - feasibility 四维（performance/security/complexity/cost）全 PASS
+
+  - id: G3_Gen
+    title: 代码生成
+    default_owner: Generator
+    required_artifacts:
+      - spec.md
+      - interfaces.yaml
+    produced_artifacts:
+      - src/*.py
+      - CHANGES.md
+    pass_criteria:
+      - 生成的源码存在且受 write_scope 约束
+
+  - id: G4_LintBuild
+    title: Lint + 构建
+    default_owner: Generator
+    required_artifacts:
+      - CHANGES.md
+    produced_artifacts:
+      - build_report.json
+    pass_criteria:
+      - lint 与 build 均 PASS（MVP 用 stub 固定 PASS）
+
+  - id: G5_Review
+    title: 代码评审
+    default_owner: CodeReviewer
+    required_artifacts:
+      - CHANGES.md
+      - spec.md
+    produced_artifacts:
+      - review_report.md
+    pass_criteria:
+      - verdict=PASS 且 reason_chain 非空
+
+  - id: G6_Security
+    title: 安全评审
+    default_owner: SecurityReviewer
+    required_artifacts:
+      - CHANGES.md
+      - review_report.md
+    produced_artifacts:
+      - review_report_security.md
+    pass_criteria:
+      - verdict=PASS 且 findings 为空
+
+  - id: G7_Test
+    title: 测试与覆盖率
+    default_owner: QA
+    required_artifacts:
+      - CHANGES.md
+      - spec.md
+    produced_artifacts:
+      - test_report.md
+      - coverage_report.json
+      - tests/*.py
+    pass_criteria:
+      - verdict=PASS 且 coverage 达标（MVP stub 固定 PASS）
+
+  - id: G8_Deliver
+    title: 交付
+    default_owner: Observer
+    required_artifacts:
+      - test_report.md
+      - review_report.md
+    produced_artifacts:
+      - delivery_report.md
+    pass_criteria:
+      - delivery_report.md 已落盘
+
+# ── 主路径前向跃迁 ─────────────────────────────────────────
+forward_edges:
+  - from: G0_Intake
+    to: G1_Plan
+    when: "requirement ingested"
+  - from: G1_Plan
+    to: G2_Arch
+    when: "taskcard frozen"
+  - from: G2_Arch
+    to: G3_Gen
+    when: "spec approved"
+  - from: G3_Gen
+    to: G4_LintBuild
+    when: "code produced"
+  - from: G4_LintBuild
+    to: G5_Review
+    when: "lint+build pass"
+  - from: G5_Review
+    to: G6_Security
+    when: "code review pass"
+  - from: G6_Security
+    to: G7_Test
+    when: "security pass"
+  - from: G7_Test
+    to: G8_Deliver
+    when: "qa pass"
+
+# ── 跨阶段回退（Phase 2g：Debugger 自愈回路） ──────────────
+# 语义：当某 Gate 的批准类 Agent 给出 verdict=FAIL 时，Orchestrator 会调度一次
+# Debugger；Debugger 的 rewind_to 必须在下列白名单中，否则视为非法决策被驳回。
+# 方案 A（保守自愈）：只允许代码层回退；G2_Arch/G1_Plan 的 FAIL 直接终止任务。
+rewind_edges:
+  - from: G4_LintBuild
+    to: G3_Gen
+    when: "lint/build fail → regenerate code"
+  - from: G5_Review
+    to: G3_Gen
+    when: "code review fail → regenerate code"
+  - from: G6_Security
+    to: G3_Gen
+    when: "security finding → regenerate code"
+  - from: G7_Test
+    to: G3_Gen
+    when: "qa/coverage fail → regenerate code"
+
+# ── 冲突裁决（MVP 留空） ───────────────────────────────────
+conflict_rules: []

@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness-engineering.local/schemas/spec-contract.schema.json",
+  "title": "SPEC FR Contract",
+  "description": "校验 SPEC 样例（docs/samples/spec-sample-taskflow.md §4）中每个功能需求 (FR) 的 `contract:` YAML 块。Architect 产出的 artifacts/<task_id>/spec.md 中所有 `contract:` 块必须通过此 Schema，以便 Generator / QA / DB-Agent 稳定消费。",
+  "type": "object",
+  "required": ["fr_id"],
+  "oneOf": [
+    { "$ref": "#/$defs/endpointContract" },
+    { "$ref": "#/$defs/algorithmContract" },
+    { "$ref": "#/$defs/transitionContract" }
+  ],
+  "$defs": {
+    "frId": {
+      "type": "string",
+      "pattern": "^FR-[0-9]{2}(-[0-9]{2})?(-[a-z0-9_]+)?$",
+      "description": "功能需求编号，形如 FR-01 / FR-01-01 / FR-04-transition"
+    },
+    "errorCode": {
+      "type": "string",
+      "pattern": "^E_[A-Z][A-Z0-9_]+$",
+      "description": "业务错误码；必须在 config/error_codes.yaml 中登记"
+    },
+    "httpMethod": {
+      "type": "string",
+      "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    },
+    "endpoint": {
+      "type": "string",
+      "pattern": "^(GET|POST|PUT|PATCH|DELETE) /api/v[0-9]+/[A-Za-z0-9/_\\-{}]+$",
+      "description": "形如 'POST /api/v1/tasks'"
+    },
+    "fieldSpec": {
+      "description": "字段规格；支持紧凑字符串（如 'string/required/max=200'）或结构化对象",
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": ["string", "integer", "number", "boolean", "uuid", "email", "date", "datetime", "iso8601", "enum", "array", "object"]
+            },
+            "required": { "type": "boolean", "default": false },
+            "default": {},
+            "min": { "type": "number" },
+            "max": { "type": "number" },
+            "pattern": { "type": "string" },
+            "enum": { "type": "array", "minItems": 1 },
+            "items": { "$ref": "#/$defs/fieldSpec" },
+            "description": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "fieldMap": {
+      "type": "object",
+      "minProperties": 0,
+      "additionalProperties": { "$ref": "#/$defs/fieldSpec" }
+    },
+    "endpointContract": {
+      "type": "object",
+      "required": ["fr_id", "endpoint", "input", "output", "errors"],
+      "properties": {
+        "fr_id": { "$ref": "#/$defs/frId" },
+        "endpoint": { "$ref": "#/$defs/endpoint" },
+        "summary": { "type": "string" },
+        "input": { "$ref": "#/$defs/fieldMap" },
+        "output": { "$ref": "#/$defs/fieldMap" },
+        "preconditions": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "调用前必须成立的断言（权限、引用完整性等）"
+        },
+        "postconditions": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "调用后系统应满足的状态（落库、事件、通知等）"
+        },
+        "errors": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/errorCode" },
+          "description": "可能触发的业务错误码，必须全部登记在 config/error_codes.yaml"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "幂等键定义；可为单字段名或复合表达式，如 '(creator_id, title, project_id, 60s window)'"
+        },
+        "rate_limit": {
+          "type": "string",
+          "description": "限流定义，如 '100/min per user'"
+        }
+      },
+      "additionalProperties": false
+    },
+    "algorithmContract": {
+      "type": "object",
+      "required": ["fr_id", "endpoint", "algorithm"],
+      "properties": {
+        "fr_id": { "$ref": "#/$defs/frId" },
+        "endpoint": { "$ref": "#/$defs/endpoint" },
+        "algorithm": {
+          "type": "object",
+          "required": ["name", "formula", "inputs", "output"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*_v[0-9]+(\\.[0-9]+)*$",
+              "description": "形如 weighted_sum_v2.1"
+            },
+            "formula": { "type": "string", "minLength": 1 },
+            "inputs": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": { "type": "string" }
+            },
+            "output": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "golden_samples": {
+          "type": "array",
+          "minItems": 1,
+          "description": "可单测的黄金样例，供 QA 验证算法权重正确性",
+          "items": {
+            "type": "object",
+            "required": ["task", "candidates", "expected_order"],
+            "properties": {
+              "task": { "type": "object" },
+              "candidates": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "object" }
+              },
+              "expected_order": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string" }
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "fallback": {
+          "type": "object",
+          "required": ["on_ai_error"],
+          "properties": {
+            "on_ai_error": { "type": "string", "minLength": 1 },
+            "on_latency_gt_ms": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "errors": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/errorCode" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "transitionContract": {
+      "type": "object",
+      "required": ["fr_id", "endpoint", "errors"],
+      "properties": {
+        "fr_id": { "$ref": "#/$defs/frId" },
+        "endpoint": { "$ref": "#/$defs/endpoint" },
+        "transitions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["from", "to", "actor"],
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "actor": { "type": "string" },
+              "require": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "errors": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/errorCode" }
+        },
+        "idempotency_key": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

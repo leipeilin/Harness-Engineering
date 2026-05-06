@@ -1,0 +1,17 @@
+# Observer Agent 契约
+agent: Observer
+model_tier: small
+bound_stages:
+  - G8_Deliver
+must_read:
+  - test_report.md
+  - review_report.md
+must_write:
+  - delivery_report.md
+may_block_when: []
+must_escalate_to_pm_when: []
+forbidden:
+  - "修改除 delivery_report.md 之外的任何 artifact"
+  - "改变任务主状态（只追加 Archive 事件）"
+write_scope:
+  - "artifacts/<task_id>/delivery_report.md"

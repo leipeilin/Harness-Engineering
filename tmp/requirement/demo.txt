@@ -1,0 +1,5 @@
+实现一个 hello 接口：
+- POST /api/v1/hello
+- 请求体：{"name": "string, 必填, 最多 64 字"}
+- 响应体：{"message": "string"}
+- 成功时返回 {"message": "hello, <name>"}；name 为空返回 E_VALIDATION_ERROR

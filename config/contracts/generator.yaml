@@ -1,0 +1,24 @@
+# Generator Agent 契约
+agent: Generator
+model_tier: medium
+bound_stages:
+  - G3_Gen
+  - G4_LintBuild
+must_read:
+  - spec.md
+  - interfaces.yaml
+must_write:
+  - src/*.py
+  - CHANGES.md
+  - build_report.json
+may_block_when:
+  - "spec 缺少 contract: 块或 interfaces 不可解析"
+must_escalate_to_pm_when: []
+forbidden:
+  - "修改 spec.md / interfaces.yaml / feasibility.md"
+  - "写入 write_scope 之外的源代码路径"
+  - "执行未声明的外部网络调用"
+write_scope:
+  - "artifacts/<task_id>/src/"
+  - "artifacts/<task_id>/CHANGES.md"
+  - "artifacts/<task_id>/build_report.json"

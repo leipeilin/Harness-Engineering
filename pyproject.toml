@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harness"
+version = "0.1.0"
+description = "Harness Engineering — 9-Gate orchestrator walking skeleton (MVP)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Harness Engineering" }]
+dependencies = [
+    "pyyaml>=6.0",
+    "jsonschema>=4.21",
+    "pydantic>=2.5",
+    "typer>=0.12",
+    "rich>=13.0",
+    "sqlmodel>=0.0.16",
+    "litellm>=1.40",
+    "jinja2>=3.1",
+    "tenacity>=8.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+    "mypy>=1.8",
+    "types-PyYAML",
+    "coverage>=7.4",
+]
+
+[project.scripts]
+he = "harness.cli.app:app"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["harness*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# B008：typer 的 Argument/Option 必须放在参数默认值里，这是框架习惯用法
+ignore = ["E501", "B008"]
+
+[tool.mypy]
+python_version = "3.10"
+strict_optional = true
+ignore_missing_imports = true

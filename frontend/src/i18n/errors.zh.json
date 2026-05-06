@@ -1,0 +1,18 @@
+{
+  "error.ai_unavailable": "AI 推荐服务暂不可用，已降级为手动分配",
+  "error.conflict": "乐观锁冲突，请重新获取最新版本",
+  "error.email_delivery_fail": "邮件投递失败",
+  "error.email_exists": "邮箱已注册",
+  "error.forbidden": "无权限执行该操作",
+  "error.forbidden_transition": "无权执行此状态转换",
+  "error.internal": "系统内部错误，请稍后重试或联系管理员",
+  "error.invalid_transition": "非法状态转换",
+  "error.missing_approval": "完成前至少需要一个 approve",
+  "error.missing_block_reason": "阻塞必须填写原因",
+  "error.missing_pr_url": "进入评审必须提供 PR 链接",
+  "error.parent_cross_project": "父任务跨项目",
+  "error.password_weak": "密码强度不足",
+  "error.project_not_found": "项目不存在",
+  "error.rate_limited": "请求过于频繁，请稍后再试",
+  "error.validation": "参数校验失败"
+}

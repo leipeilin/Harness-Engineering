@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness-engineering.local/schemas/contract.schema.json",
+  "title": "Harness Agent Contract",
+  "description": "校验 config/contracts/<agent>.yaml —— 每个 Agent 的契约声明。字段对齐 02a §7。",
+  "type": "object",
+  "required": [
+    "agent",
+    "model_tier",
+    "bound_stages",
+    "must_read",
+    "must_write",
+    "may_block_when",
+    "must_escalate_to_pm_when",
+    "forbidden"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "agent": {
+      "type": "string",
+      "enum": [
+        "Planner",
+        "Architect",
+        "Generator",
+        "CodeReviewer",
+        "SecurityReviewer",
+        "QA",
+        "Debugger",
+        "Observer"
+      ]
+    },
+    "model_tier": {
+      "type": "string",
+      "enum": ["small", "medium", "large", "reasoning", "none"]
+    },
+    "bound_stages": {
+      "type": "array",
+      "description": "Agent 绑定的主路径 Gate；空数组表示该 Agent 不占独立 Gate（如 Debugger，由 Orchestrator 在失败旁路上触发）。",
+      "minItems": 0,
+      "items": {
+        "type": "string",
+        "pattern": "^G[0-8]_[A-Za-z][A-Za-z0-9]*$"
+      }
+    },
+    "must_read": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "must_write": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "may_block_when": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "must_escalate_to_pm_when": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "forbidden": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "write_scope": {
+      "type": "array",
+      "description": "可选，用于 BaseAgent.post_run 的越权写入检测；未声明时默认等于 must_write。",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

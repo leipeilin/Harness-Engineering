@@ -1,0 +1,291 @@
+"""Phase 2b: Generator `_act_llm` 单元测试。
+
+覆盖：
+  1) happy path (G3_Gen)：LLM 返回合法 JSON → src/*.py + CHANGES.md 字段正确、计费正确
+  2) 路径越权：部分越权文件被丢弃，其余文件仍落盘
+  3) 全部越权：fallback 到 Stub，保证 pipeline 不断链
+  4) G4_LintBuild：即便 LLM 开关为 on，也不调 LLM（节省 token）
+  5) fallback=stub：LLM 调用抛错 → 回退 Stub，依旧产出 src/*.py + CHANGES.md
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from harness.agents import build_agent
+from harness.agents.base import AgentContext
+from harness.contracts.hemcp import HEMessage
+from harness.contracts.loader import load_all
+from harness.llm import client as llm_client_mod
+from harness.llm.config import reset_config
+from harness.storage import db as db_mod
+from harness.storage import repo
+from harness.storage.models import LLMCall
+
+
+# ── Fixtures ────────────────────────────────────────────────
+@pytest.fixture()
+def temp_env(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "harness.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setenv("HARNESS_ARTIFACTS_ROOT", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("HARNESS_LLM_AGENT_GENERATOR", "on")
+    db_mod.reset_engine()
+    db_mod.init_db()
+    reset_config()
+    llm_client_mod.reset_default_client()
+    yield tmp_path
+    db_mod.reset_engine()
+    reset_config()
+    llm_client_mod.reset_default_client()
+
+
+@pytest.fixture()
+def generator_ctx(temp_env, tmp_path):
+    task_id = "019df300-0000-0000-0000-000000000001"
+    repo.create_task(task_id, "Add a hello() function that returns ok")
+    loaded = load_all()
+    contract = loaded.contracts["generator"]
+    agent = build_agent("Generator", contract)
+    ctx = AgentContext(
+        task_id=task_id,
+        gate="G3_Gen",
+        artifacts_root=tmp_path / "artifacts",
+        contract=contract,
+    )
+    ctx.task_dir.mkdir(parents=True, exist_ok=True)
+    # 上游必需的三件套（尽量贴近真实 Architect 产出）
+    spec_md = (
+        f"# Spec —— {task_id}\n\n"
+        "## §4 功能需求\n\n"
+        "### FR-01-hello —— 返回 ok\n\n"
+        "```yaml\n"
+        "contract:\n"
+        "  fr_id: FR-01-hello\n"
+        "  endpoint: POST /api/v1/hello\n"
+        "  input:\n"
+        "    name: string/required/max=64\n"
+        "  output:\n"
+        "    message: string/required\n"
+        "  errors:\n"
+        "    - E_VALIDATION_ERROR\n"
+        "```\n"
+    )
+    interfaces_yaml = (
+        "version: 1\n"
+        "endpoints:\n"
+        "  - fr_id: FR-01-hello\n"
+        "    method: POST\n"
+        "    path: /api/v1/hello\n"
+        "    request: {name: string}\n"
+        "    response: {message: string}\n"
+    )
+    taskcard = {
+        "id": task_id,
+        "title": "Hello Endpoint",
+        "write_scope": [
+            f"artifacts/{task_id}/src/",
+            f"artifacts/{task_id}/tests/",
+            f"artifacts/{task_id}/CHANGES.md",
+        ],
+        "acceptance_criteria": [
+            "hello() 返回 'ok'",
+            "至少 1 条 pytest 覆盖 happy path",
+        ],
+        "requirement_digest": "写一个 hello 函数",
+    }
+    (ctx.task_dir / "spec.md").write_text(spec_md, encoding="utf-8")
+    (ctx.task_dir / "interfaces.yaml").write_text(interfaces_yaml, encoding="utf-8")
+    (ctx.task_dir / "taskcard.json").write_text(
+        json.dumps(taskcard, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    msg = HEMessage(
+        **{"from": "Orchestrator"},
+        to="Generator",
+        gate="G3_Gen",
+        intent="generate_code",
+        payload={},
+    )
+    return agent, ctx, msg
+
+
+# ── Fake completion helpers ─────────────────────────────────
+def _fake_fn(payload: dict[str, Any], *, tokens_in: int = 800, tokens_out: int = 320):
+    def _fn(**kwargs):
+        return {
+            "choices": [{"message": {"content": json.dumps(payload)}}],
+            "usage": {
+                "prompt_tokens": tokens_in,
+                "completion_tokens": tokens_out,
+                "total_tokens": tokens_in + tokens_out,
+            },
+        }
+
+    return _fn
+
+
+def _inject_completion(fn):
+    client = llm_client_mod.get_default_client()
+    client._completion_fn = fn
+
+
+def _sample_payload(task_id: str, *, extra_files: list[dict] | None = None) -> dict[str, Any]:
+    files = [
+        {
+            "path": f"src/{task_id}_hello.py",
+            "kind": "source",
+            "content": (
+                '"""FR-01-hello impl."""\n\n\n'
+                "def hello(name: str) -> dict[str, str]:\n"
+                '    """Return a greeting object with message=ok."""\n'
+                '    return {"message": "ok"}\n'
+            ),
+        }
+    ]
+    if extra_files:
+        files.extend(extra_files)
+    return {
+        "files": files,
+        "changes": (
+            f"- 新增 `src/{task_id}_hello.py` 导出 `hello(name)`，返回 `{{'message': 'ok'}}`\n"
+            "- 满足 FR-01-hello 的 output.message=ok 约束"
+        ),
+        "reasoning": "纯函数实现，无副作用",
+    }
+
+
+# ── 用例 ────────────────────────────────────────────────────
+def test_generator_llm_happy_path(generator_ctx):
+    agent, ctx, msg = generator_ctx
+    _inject_completion(_fake_fn(_sample_payload(ctx.task_id), tokens_in=900, tokens_out=260))
+
+    result = agent.run(msg, ctx)
+
+    assert result.status == "ok"
+    paths = {a.path for a in result.artifacts}
+    assert f"src/{ctx.task_id}_hello.py" in paths
+    assert "CHANGES.md" in paths
+
+    # 源码正确性：含函数签名 + 类型注解
+    src = (ctx.task_dir / f"src/{ctx.task_id}_hello.py").read_text("utf-8")
+    assert "def hello(name: str)" in src
+    assert '"message": "ok"' in src
+    # 尾部 newline
+    assert src.endswith("\n")
+
+    # CHANGES 含 LLM 给的正文 + 自动生成的文件清单
+    changes = (ctx.task_dir / "CHANGES.md").read_text("utf-8")
+    assert "# CHANGES" in changes
+    assert f"src/{ctx.task_id}_hello.py" in changes
+    assert ctx.task_id in changes
+
+    # 记账
+    from sqlmodel import select
+
+    with db_mod.session_scope() as s:
+        rows = list(s.exec(select(LLMCall).where(LLMCall.task_id == ctx.task_id)).all())
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.agent == "Generator"
+    assert row.gate == "G3_Gen"
+    assert row.tokens_in == 900
+    assert row.tokens_out == 260
+    assert row.status == "ok"
+    assert row.usd > 0
+
+
+def test_generator_llm_drops_out_of_scope_paths(generator_ctx):
+    """越权路径（绝对路径、.. 逃逸、非 src/）被丢弃，合法路径继续落盘。"""
+    agent, ctx, msg = generator_ctx
+    bad_files = [
+        {"path": "/etc/passwd", "kind": "source", "content": "rogue"},
+        {"path": "../../hack.py", "kind": "source", "content": "rogue"},
+        {"path": "tests/sneak.py", "kind": "source", "content": "rogue"},  # tests/ 不是 Generator 地盘
+        {"path": "src/ok_extra.py", "kind": "source", "content": '"""ok."""\n'},
+    ]
+    _inject_completion(_fake_fn(_sample_payload(ctx.task_id, extra_files=bad_files)))
+
+    result = agent.run(msg, ctx)
+
+    paths = {a.path for a in result.artifacts}
+    # 合法的 hello.py + 合法的 extra.py + CHANGES.md
+    assert f"src/{ctx.task_id}_hello.py" in paths
+    assert "src/ok_extra.py" in paths
+    assert "CHANGES.md" in paths
+    # 越权的都没写盘
+    assert not (ctx.task_dir / "tests/sneak.py").exists()
+    # reason_chain 里必有 "被丢弃" 字样
+    joined = "\n".join(result.reason_chain)
+    assert "被丢弃" in joined or "越权" in joined
+
+
+def test_generator_llm_all_paths_dropped_falls_back_to_stub(generator_ctx):
+    """LLM 全部文件都越权 → 降级 Stub 保证 pipeline 不断。"""
+    agent, ctx, msg = generator_ctx
+    payload = {
+        "files": [
+            {"path": "/etc/passwd", "kind": "source", "content": "rogue"},
+            {"path": "../../hack.py", "kind": "source", "content": "rogue"},
+        ],
+        "changes": "- 什么都没做",
+        "reasoning": "",
+    }
+    _inject_completion(_fake_fn(payload))
+
+    result = agent.run(msg, ctx)
+
+    # Stub 路径下会产出 src/<task_id>_hello.py 与 CHANGES.md
+    assert (ctx.task_dir / f"src/{ctx.task_id}_hello.py").exists()
+    assert (ctx.task_dir / "CHANGES.md").exists()
+    stub_src = (ctx.task_dir / f"src/{ctx.task_id}_hello.py").read_text("utf-8")
+    # Stub 固定返回 "ok"
+    assert 'return "ok"' in stub_src
+
+
+def test_generator_llm_g4_lintbuild_bypasses_llm(generator_ctx):
+    """G4_LintBuild 阶段即便开关为 on，也不应调用 LLM —— 仅写 build_report.json。"""
+    agent, ctx, msg = generator_ctx
+    ctx.gate = "G4_LintBuild"
+    msg.gate = "G4_LintBuild"
+
+    called = {"n": 0}
+
+    def _should_not_be_called(**kwargs):
+        called["n"] += 1
+        return {"choices": [{"message": {"content": "{}"}}], "usage": {}}
+
+    _inject_completion(_should_not_be_called)
+
+    result = agent.run(msg, ctx)
+
+    assert called["n"] == 0
+    paths = {a.path for a in result.artifacts}
+    assert paths == {"build_report.json"}
+
+    # 没有 llm_calls 入账
+    from sqlmodel import select
+
+    with db_mod.session_scope() as s:
+        rows = list(s.exec(select(LLMCall).where(LLMCall.task_id == ctx.task_id)).all())
+    assert len(rows) == 0
+
+
+def test_generator_llm_fallback_to_stub_on_error(generator_ctx, monkeypatch):
+    """LLM 抛错时按 fallback=stub 回退。"""
+    agent, ctx, msg = generator_ctx
+
+    def _boom(**kwargs):
+        raise RuntimeError("simulated upstream failure")
+
+    _inject_completion(_boom)
+    monkeypatch.setenv("HARNESS_LLM_FALLBACK", "stub")
+    reset_config()
+
+    result = agent.run(msg, ctx)
+
+    assert result.status == "ok"
+    assert (ctx.task_dir / f"src/{ctx.task_id}_hello.py").exists()
+    assert (ctx.task_dir / "CHANGES.md").exists()

@@ -1,0 +1,196 @@
+# Error Code Registry — Single Source of Truth
+#
+# 本文件是 TaskFlow 项目全部业务错误码的唯一事实来源（SSOT）。
+# 前端、后端、测试、文档都必须从此派生，禁止私自定义不在此登记的错误码。
+#
+# 消费者：
+#   - Generator   —— 生成服务端抛错路径
+#   - TestAgent   —— 生成 4xx/5xx 用例断言
+#   - 前端 SDK    —— 生成 i18n 文案键
+#   - docs/samples/spec-sample-taskflow.md §6.3 —— 文档展示（由脚本同步，请勿手改文档）
+#
+# 校验：
+#   ajv -s schemas/error-codes.schema.json -d config/error_codes.yaml
+
+version: 1
+updated_at: "2026-04-30"
+
+# 重试策略枚举（仅允许以下值）
+retry_policies:
+  none: "不重试"
+  exponential_backoff_async: "异步指数退避（客户端无感）"
+  retry_after_header: "按 Retry-After 头等待后重试"
+  reread_then_retry_once: "重新读取最新版本后重试 1 次"
+
+codes:
+
+  # ── 输入校验类 ────────────────────────────────────────────
+  - code: E_VALIDATION_ERROR
+    http: 422
+    category: validation
+    message_en: "Request validation failed"
+    message_zh: "参数校验失败"
+    triggers: ["格式不符", "范围越界", "必填缺失"]
+    retry: none
+    owner_fr: ["FR-01", "FR-02", "FR-03", "FR-04"]
+    i18n_key: error.validation
+
+  - code: E_PASSWORD_WEAK
+    http: 422
+    category: validation
+    message_en: "Password does not meet strength requirements"
+    message_zh: "密码强度不足"
+    triggers: ["注册", "修改密码"]
+    retry: none
+    owner_fr: ["FR-01-01"]
+    i18n_key: error.password_weak
+
+  - code: E_PARENT_CROSS_PROJECT
+    http: 422
+    category: validation
+    message_en: "Parent task belongs to a different project"
+    message_zh: "父任务跨项目"
+    triggers: ["子任务创建"]
+    retry: none
+    owner_fr: ["FR-02-04"]
+    i18n_key: error.parent_cross_project
+
+  - code: E_MISSING_PR_URL
+    http: 422
+    category: validation
+    message_en: "pull_request_url is required when moving to in_review"
+    message_zh: "进入评审必须提供 PR 链接"
+    triggers: ["状态 → in_review"]
+    retry: none
+    owner_fr: ["FR-04-transition"]
+    i18n_key: error.missing_pr_url
+
+  - code: E_MISSING_BLOCK_REASON
+    http: 422
+    category: validation
+    message_en: "reason is required when moving to blocked"
+    message_zh: "阻塞必须填写原因"
+    triggers: ["状态 → blocked"]
+    retry: none
+    owner_fr: ["FR-04-transition"]
+    i18n_key: error.missing_block_reason
+
+  # ── 资源存在性 ────────────────────────────────────────────
+  - code: E_PROJECT_NOT_FOUND
+    http: 404
+    category: not_found
+    message_en: "Project not found"
+    message_zh: "项目不存在"
+    triggers: ["任务 CRUD"]
+    retry: none
+    owner_fr: ["FR-02"]
+    i18n_key: error.project_not_found
+
+  # ── 冲突类 ────────────────────────────────────────────────
+  - code: E_EMAIL_EXISTS
+    http: 409
+    category: conflict
+    message_en: "Email already registered"
+    message_zh: "邮箱已注册"
+    triggers: ["注册重复"]
+    retry: none
+    owner_fr: ["FR-01-01"]
+    i18n_key: error.email_exists
+
+  - code: E_INVALID_TRANSITION
+    http: 409
+    category: conflict
+    message_en: "Invalid status transition"
+    message_zh: "非法状态转换"
+    triggers: ["工作流越弧"]
+    retry: none
+    owner_fr: ["FR-04-transition"]
+    i18n_key: error.invalid_transition
+
+  - code: E_CONFLICT
+    http: 409
+    category: conflict
+    message_en: "Optimistic lock conflict"
+    message_zh: "乐观锁冲突，请重新获取最新版本"
+    triggers: ["If-Match ETag 不匹配"]
+    retry: reread_then_retry_once
+    owner_fr: ["*"]
+    i18n_key: error.conflict
+
+  # ── 鉴权类 ────────────────────────────────────────────────
+  - code: E_FORBIDDEN
+    http: 403
+    category: authorization
+    message_en: "Forbidden"
+    message_zh: "无权限执行该操作"
+    triggers: ["RBAC 检查未通过"]
+    retry: none
+    owner_fr: ["FR-01-03", "FR-02", "FR-03", "FR-04"]
+    i18n_key: error.forbidden
+
+  - code: E_FORBIDDEN_TRANSITION
+    http: 403
+    category: authorization
+    message_en: "You are not allowed to perform this status transition"
+    message_zh: "无权执行此状态转换"
+    triggers: ["工作流权限不足"]
+    retry: none
+    owner_fr: ["FR-04-transition"]
+    i18n_key: error.forbidden_transition
+
+  # ── 前置条件 ──────────────────────────────────────────────
+  - code: E_MISSING_APPROVAL
+    http: 412
+    category: precondition
+    message_en: "At least one approval is required before done"
+    message_zh: "完成前至少需要一个 approve"
+    triggers: ["状态 → done"]
+    retry: none
+    owner_fr: ["FR-04-transition"]
+    i18n_key: error.missing_approval
+
+  # ── 限流 ──────────────────────────────────────────────────
+  - code: E_RATE_LIMITED
+    http: 429
+    category: rate_limit
+    message_en: "Too many requests"
+    message_zh: "请求过于频繁，请稍后再试"
+    triggers: ["超过 user/workspace 配额"]
+    retry: retry_after_header
+    owner_fr: ["*"]
+    i18n_key: error.rate_limited
+
+  # ── 外部依赖 ──────────────────────────────────────────────
+  - code: E_EMAIL_DELIVERY_FAIL
+    http: 502
+    category: dependency
+    message_en: "Email delivery failed"
+    message_zh: "邮件投递失败"
+    triggers: ["SendGrid 5xx"]
+    retry: exponential_backoff_async
+    owner_fr: ["FR-01-01", "FR-05"]
+    fallback: "AWS SES → 站内信"
+    i18n_key: error.email_delivery_fail
+
+  - code: E_AI_SERVICE_UNAVAILABLE
+    http: 503
+    category: dependency
+    message_en: "AI recommendation service is temporarily unavailable"
+    message_zh: "AI 推荐服务暂不可用，已降级为手动分配"
+    triggers: ["OpenAI 连续 3 次 5xx 或超时 > 2s"]
+    retry: none
+    owner_fr: ["FR-03-02"]
+    fallback: "manual_assignment"
+    i18n_key: error.ai_unavailable
+
+  # ── 兜底 ──────────────────────────────────────────────────
+  - code: E_INTERNAL
+    http: 500
+    category: internal
+    message_en: "Internal server error"
+    message_zh: "系统内部错误，请稍后重试或联系管理员"
+    triggers: ["未分类异常兜底"]
+    retry: none
+    owner_fr: ["*"]
+    alert: true
+    i18n_key: error.internal

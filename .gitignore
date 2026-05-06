@@ -1,0 +1,31 @@
+# ── Python ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+.venv/
+venv/
+.env
+.env.local
+.env.*.local
+
+# ── Harness runtime ──
+var/
+artifacts/
+# tmp/ 整体屏蔽，只允许 tmp/requirement/ 目录及其内容进仓库
+tmp/*
+!tmp/requirement/
+!tmp/requirement/**
+
+# ── IDE ──
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# —— CODEBUDDY ——
+.codebuddy

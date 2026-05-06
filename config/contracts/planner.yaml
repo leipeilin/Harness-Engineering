@@ -1,0 +1,20 @@
+# Planner Agent 契约
+agent: Planner
+model_tier: small
+bound_stages:
+  - G0_Intake
+  - G1_Plan
+must_read:
+  - requirement.txt
+must_write:
+  - taskcard.json
+may_block_when:
+  - "需求文本为空或含冲突约束"
+  - "无法拆出可衡量的 acceptance_criteria"
+must_escalate_to_pm_when:
+  - "需求涉及未授权的数据域或成本预算超限"
+forbidden:
+  - "直接修改 spec.md 或 interfaces.yaml"
+  - "读取 LLM 密钥 / 外部网络"
+write_scope:
+  - "artifacts/<task_id>/taskcard.json"

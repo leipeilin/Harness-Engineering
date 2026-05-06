@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness-engineering.local/schemas/workflow.schema.json",
+  "title": "Harness Workflow",
+  "description": "校验 config/workflow.yaml —— 9-Gate 状态机的唯一事实源。含 stages / forward_edges / rewind_edges / conflict_rules 四段。",
+  "type": "object",
+  "required": ["version", "stages", "forward_edges", "rewind_edges", "conflict_rules"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$"
+    },
+    "stages": {
+      "type": "array",
+      "minItems": 9,
+      "items": { "$ref": "#/$defs/stage" }
+    },
+    "forward_edges": {
+      "type": "array",
+      "minItems": 8,
+      "items": { "$ref": "#/$defs/edge" }
+    },
+    "rewind_edges": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/edge" }
+    },
+    "conflict_rules": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/conflictRule" }
+    }
+  },
+  "$defs": {
+    "gateId": {
+      "type": "string",
+      "pattern": "^G[0-8]_[A-Za-z][A-Za-z0-9]*$"
+    },
+    "agentName": {
+      "type": "string",
+      "enum": [
+        "Planner",
+        "Architect",
+        "Generator",
+        "CodeReviewer",
+        "SecurityReviewer",
+        "QA",
+        "Debugger",
+        "Observer"
+      ]
+    },
+    "stage": {
+      "type": "object",
+      "required": [
+        "id",
+        "default_owner",
+        "required_artifacts",
+        "produced_artifacts",
+        "pass_criteria"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/gateId" },
+        "title": { "type": "string" },
+        "default_owner": { "$ref": "#/$defs/agentName" },
+        "required_artifacts": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "produced_artifacts": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "pass_criteria": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "from": { "$ref": "#/$defs/gateId" },
+        "to": { "$ref": "#/$defs/gateId" },
+        "when": { "type": "string" }
+      }
+    },
+    "conflictRule": {
+      "type": "object",
+      "required": ["name", "between", "resolve_by"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "between": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/agentName" }
+        },
+        "resolve_by": {
+          "type": "string",
+          "enum": ["Architect", "Human"]
+        }
+      }
+    }
+  }
+}

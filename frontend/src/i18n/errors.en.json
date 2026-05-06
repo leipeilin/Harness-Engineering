@@ -1,0 +1,18 @@
+{
+  "error.ai_unavailable": "AI recommendation service is temporarily unavailable",
+  "error.conflict": "Optimistic lock conflict",
+  "error.email_delivery_fail": "Email delivery failed",
+  "error.email_exists": "Email already registered",
+  "error.forbidden": "Forbidden",
+  "error.forbidden_transition": "You are not allowed to perform this status transition",
+  "error.internal": "Internal server error",
+  "error.invalid_transition": "Invalid status transition",
+  "error.missing_approval": "At least one approval is required before done",
+  "error.missing_block_reason": "reason is required when moving to blocked",
+  "error.missing_pr_url": "pull_request_url is required when moving to in_review",
+  "error.parent_cross_project": "Parent task belongs to a different project",
+  "error.password_weak": "Password does not meet strength requirements",
+  "error.project_not_found": "Project not found",
+  "error.rate_limited": "Too many requests",
+  "error.validation": "Request validation failed"
+}

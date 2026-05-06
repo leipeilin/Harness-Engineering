@@ -1,0 +1,14 @@
+# config/agents.yaml
+# 每个 Agent 是否使用真实 LLM。Phase 0 默认全部 false（保持 Stub 行为）。
+# Phase 1 起逐个 Agent 打开（先 Planner），未打开的 Agent 仍走 Stub。
+#
+# 优先级：env HARNESS_LLM_AGENT_<NAME>=on|off > 本文件 > 默认 false
+llm_enabled:
+  Planner: true
+  Architect: true
+  Generator: true
+  CodeReviewer: true
+  SecurityReviewer: true
+  QA: true
+  Debugger: true
+  Observer: true

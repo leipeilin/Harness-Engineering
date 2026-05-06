@@ -1,0 +1,70 @@
+# config/models.yaml
+# Harness Engineering LLM 配置
+# - Provider: DeepSeek（走 OpenAI 兼容端点；通过 litellm 的 custom_llm_provider=openai）
+# - 鉴权：api_key 可直接填入（支持 ${ENV_VAR} 形式），也可留空走 api_key_env 环境变量
+# - 价格：DeepSeek 官方 CNY 定价按 1 USD ≈ 7.2 CNY 折算为 USD/1M tokens
+#   * 注意：price_in_cached_per_mtok 为「输入缓存命中」价档（DeepSeek 特有）
+#   * 缓存未命中时用 price_in_per_mtok
+
+provider: deepseek
+
+# 兼容端点与鉴权（OpenAI 格式）
+# ⚠️  禁止在本文件直接写入真实 api_key —— 本文件会进 git。
+#     Key 请写入仓库根 .env.local（已在 .gitignore 中），CLI 启动时会自动加载。
+#     参考模板：.env.local.example；详细说明见 docs/08-LLM接入指南.md
+endpoint:
+  base_url: "https://api.deepseek.com"
+  api_key_env: DEEPSEEK_API_KEY        # 优先读此环境变量（推荐）
+  api_key: null                         # 本文件不得出现真实 key；仅用于本地快速试验时填 ${VAR} 形式
+  custom_llm_provider: openai           # litellm 走 openai 兼容适配器
+
+tiers:
+  small:
+    primary: "deepseek-v4-flash"
+    fallback: null
+    price_in_per_mtok: 0.139            # CNY 1.00 → USD
+    price_in_cached_per_mtok: 0.00278   # CNY 0.02 → USD（缓存命中）
+    price_out_per_mtok: 0.278           # CNY 2.00 → USD
+    max_tokens: 4096
+    temperature: 0.2
+  medium:
+    primary: "deepseek-v4-flash"
+    fallback: null
+    price_in_per_mtok: 0.139
+    price_in_cached_per_mtok: 0.00278
+    price_out_per_mtok: 0.278
+    max_tokens: 8192
+    temperature: 0.2
+  large:
+    primary: "deepseek-v4-pro"
+    fallback: null
+    price_in_per_mtok: 0.417            # CNY 3.00 (2.5折优惠价) → USD
+    price_in_cached_per_mtok: 0.00347   # CNY 0.025 → USD
+    price_out_per_mtok: 0.833           # CNY 6.00 → USD
+    max_tokens: 8192
+    temperature: 0.2
+  none:
+    primary: null
+
+# 每任务默认预算（USD）；可通过 env HARNESS_TASK_BUDGET_USD 覆盖
+task_budget:
+  default_usd: 0.50        # M1 阶段宽松预算
+  soft_warn_ratio: 0.70    # 70% 软警戒线 → 事件 + stderr 提示
+  hard_suspend_ratio: 1.00 # 100% 挂起（M1 暂仅告警，留接口）
+  kill_ratio: 1.50         # 150% 硬 FAIL（M1 暂仅告警，留接口）
+
+# 全局日预算接口预留（M1 未启用）
+daily_budget:
+  enabled: false
+  default_usd: 5.00
+
+cache:
+  enabled: true
+  backend: sqlite          # sqlite / null / redis(future) / semantic(future)
+  ttl_sec: 604800          # 7 天
+  # env HARNESS_LLM_CACHE=off 可一键禁用
+
+fallback_mode:
+  # env HARNESS_LLM_FALLBACK=stub | strict
+  # 开发默认 stub：LLM 调用失败则退回 Agent Stub 实现
+  default: stub

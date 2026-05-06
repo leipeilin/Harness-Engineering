@@ -1,0 +1,299 @@
+"""仓储层：append_event / write_artifact / 查询类。
+
+不提供 update/delete API；artifact 路径基于 content-hash 落盘。
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from sqlmodel import Session, select
+
+from harness.storage.db import session_scope
+from harness.storage.models import Artifact, Message, Task, TaskEvent
+
+DEFAULT_ARTIFACTS_ROOT = Path("./artifacts")
+
+
+class OwnershipViolation(Exception):
+    """artifact 越权写入：owner_agent 与上一版本不一致。"""
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _artifacts_root() -> Path:
+    env = os.environ.get("HARNESS_ARTIFACTS_ROOT")
+    return Path(env) if env else DEFAULT_ARTIFACTS_ROOT
+
+
+# ─────────────────────────────────────────────────────────────
+# Task
+# ─────────────────────────────────────────────────────────────
+def create_task(task_id: str, requirement: str, title: str = "") -> Task:
+    with session_scope() as s:
+        task = Task(
+            id=task_id,
+            title=title or requirement[:60],
+            requirement=requirement,
+        )
+        s.add(task)
+        return task
+
+
+def get_task(task_id: str) -> Task | None:
+    with session_scope() as s:
+        return s.get(Task, task_id)
+
+
+def list_tasks() -> list[Task]:
+    with session_scope() as s:
+        return list(s.exec(select(Task).order_by(Task.created_at.desc())).all())
+
+
+def update_task_gate(task_id: str, gate: str) -> None:
+    with session_scope() as s:
+        task = s.get(Task, task_id)
+        if task is None:
+            raise ValueError(f"TASK_NOT_FOUND: {task_id}")
+        task.current_gate = gate
+        task.updated_at = _utcnow()
+        s.add(task)
+
+
+def finalize_task(task_id: str, status: str) -> None:
+    with session_scope() as s:
+        task = s.get(Task, task_id)
+        if task is None:
+            raise ValueError(f"TASK_NOT_FOUND: {task_id}")
+        task.status = status
+        task.updated_at = _utcnow()
+        s.add(task)
+
+
+# ─────────────────────────────────────────────────────────────
+# Events
+# ─────────────────────────────────────────────────────────────
+def _next_seq(session: Session, task_id: str) -> int:
+    stmt = (
+        select(TaskEvent.seq)
+        .where(TaskEvent.task_id == task_id)
+        .order_by(TaskEvent.seq.desc())
+        .limit(1)
+    )
+    row = session.exec(stmt).first()
+    if row is None:
+        return 1
+    current = row if isinstance(row, int) else row[0]
+    return int(current) + 1
+
+
+def append_event(
+    task_id: str,
+    kind: str,
+    *,
+    gate: str | None = None,
+    agent: str | None = None,
+    msg_id: str | None = None,
+    state_hash: str | None = None,
+    payload: dict[str, Any] | None = None,
+) -> TaskEvent:
+    """同事务内：追加事件 + 更新 task.updated_at。"""
+    with session_scope() as s:
+        task = s.get(Task, task_id)
+        if task is None:
+            raise ValueError(f"TASK_NOT_FOUND: {task_id}")
+        seq = _next_seq(s, task_id)
+        ev = TaskEvent(
+            task_id=task_id,
+            seq=seq,
+            kind=kind,
+            gate=gate,
+            agent=agent,
+            msg_id=msg_id,
+            state_hash=state_hash,
+            payload=payload or {},
+        )
+        s.add(ev)
+        task.updated_at = _utcnow()
+        s.add(task)
+        s.flush()
+        s.refresh(ev)
+        return ev
+
+
+def list_events(task_id: str, limit: int | None = None) -> list[TaskEvent]:
+    with session_scope() as s:
+        stmt = (
+            select(TaskEvent)
+            .where(TaskEvent.task_id == task_id)
+            .order_by(TaskEvent.seq.asc())
+        )
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        return list(s.exec(stmt).all())
+
+
+# ─────────────────────────────────────────────────────────────
+# Messages
+# ─────────────────────────────────────────────────────────────
+def append_message(
+    *,
+    msg_id: str,
+    task_id: str,
+    trace_id: str,
+    parent_msg_id: str | None,
+    from_agent: str,
+    to_agent: str,
+    gate: str,
+    intent: str,
+    payload: dict[str, Any],
+    signature: str | None,
+) -> Message:
+    with session_scope() as s:
+        m = Message(
+            msg_id=msg_id,
+            task_id=task_id,
+            trace_id=trace_id,
+            parent_msg_id=parent_msg_id,
+            from_agent=from_agent,
+            to_agent=to_agent,
+            gate=gate,
+            intent=intent,
+            payload=payload,
+            signature=signature,
+        )
+        s.add(m)
+        return m
+
+
+# ─────────────────────────────────────────────────────────────
+# Artifacts
+# ─────────────────────────────────────────────────────────────
+def _compute_hash(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _safe_path(root: Path, task_id: str, rel: str) -> Path:
+    """阻止路径穿越；返回绝对路径。"""
+    root_abs = (root / task_id).resolve()
+    target = (root_abs / rel).resolve()
+    try:
+        target.relative_to(root_abs)
+    except ValueError as e:  # pragma: no cover —— 路径穿越防御
+        raise ValueError(f"ILLEGAL_ARTIFACT_PATH: {rel}") from e
+    return target
+
+
+def write_artifact(
+    *,
+    task_id: str,
+    rel_path: str,
+    data: bytes,
+    owner_agent: str,
+    root: Path | None = None,
+) -> Artifact:
+    """写入 artifact：文件落盘 + DB 登记；owner 冲突抛 OwnershipViolation。
+
+    - ``rel_path`` 是相对 ``artifacts/<task_id>/`` 的 POSIX 路径
+    - 写入前检查 DB：若已存在同 ``(task_id, rel_path)`` 但 ``owner_agent`` 不同 → 拒
+    """
+    artifacts_root = root or _artifacts_root()
+    hash_hex = _compute_hash(data)
+    target = _safe_path(artifacts_root, task_id, rel_path)
+
+    with session_scope() as s:
+        prior = s.exec(
+            select(Artifact).where(
+                Artifact.task_id == task_id,
+                Artifact.path == rel_path,
+            )
+        ).first()
+
+        if prior is not None:
+            if prior.owner_agent != owner_agent:
+                # 记违规事件 —— 即使因异常回滚，也要留证据
+                try:
+                    append_event(
+                        task_id,
+                        "violation",
+                        agent=owner_agent,
+                        payload={
+                            "kind": "OwnershipViolation",
+                            "path": rel_path,
+                            "prior_owner": prior.owner_agent,
+                        },
+                    )
+                except Exception:  # pragma: no cover
+                    pass
+                raise OwnershipViolation(
+                    f"artifact {rel_path} 的 owner 已是 {prior.owner_agent}，"
+                    f"拒绝被 {owner_agent} 覆盖"
+                )
+            if prior.hash == hash_hex:
+                # 内容相同直接复用，no-op
+                return prior
+
+        # 落盘
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+        if prior is not None:
+            prior.hash = hash_hex
+            prior.size_bytes = len(data)
+            s.add(prior)
+            s.flush()
+            s.refresh(prior)
+            return prior
+        art = Artifact(
+            task_id=task_id,
+            path=rel_path,
+            hash=hash_hex,
+            owner_agent=owner_agent,
+            size_bytes=len(data),
+        )
+        s.add(art)
+        s.flush()
+        s.refresh(art)
+        return art
+
+
+def list_artifacts(task_id: str) -> list[Artifact]:
+    with session_scope() as s:
+        stmt = (
+            select(Artifact)
+            .where(Artifact.task_id == task_id)
+            .order_by(Artifact.created_at.asc())
+        )
+        return list(s.exec(stmt).all())
+
+
+def read_artifact(task_id: str, rel_path: str, root: Path | None = None) -> bytes:
+    artifacts_root = root or _artifacts_root()
+    target = _safe_path(artifacts_root, task_id, rel_path)
+    return target.read_bytes()
+
+
+def artifact_hashes(task_id: str) -> list[str]:
+    return sorted(a.hash for a in list_artifacts(task_id))
+
+
+__all__ = [
+    "OwnershipViolation",
+    "create_task",
+    "get_task",
+    "list_tasks",
+    "update_task_gate",
+    "finalize_task",
+    "append_event",
+    "list_events",
+    "append_message",
+    "write_artifact",
+    "list_artifacts",
+    "read_artifact",
+    "artifact_hashes",
+]

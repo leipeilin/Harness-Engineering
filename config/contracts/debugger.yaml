@@ -1,0 +1,28 @@
+# Debugger Agent 契约（Phase 2g：自愈回路决策者）
+#
+# 职责：当 G5/G6/G7 的批准类 Agent 给出 verdict=FAIL 时，Orchestrator 会把 Debugger
+# 作为"回退前置分析器"调度一次。Debugger 读取失败 Gate 的产物 + reason_chain，
+# 输出一份 debug_report.md 并给出 rewind 决策（rewind_to + feedback_for_next_run）。
+#
+# Debugger 本身不占独立 Gate，也不直接修改任何上游 artifact；
+# 允许的回退目标由 config/workflow.yaml.rewind_edges 白名单决定。
+agent: Debugger
+model_tier: medium
+# bound_stages 留空：Debugger 不占 forward_edges 的任一 Gate，
+# 只在某个 Gate 判 FAIL 时被旁路触发一次。
+bound_stages: []
+must_read:
+  - CHANGES.md
+must_write:
+  - debug_report.md
+may_block_when:
+  - "连续 3 次 state_hash 相同（疑似死循环）"
+  - "rewind_to 不在 workflow.rewind_edges 白名单内（非法回退）"
+must_escalate_to_pm_when:
+  - "retry_count 达到单 Gate 上限（1 次）且仍不可恢复"
+forbidden:
+  - "修改 spec.md / interfaces.yaml（只能由 Architect 负责）"
+  - "直接修改 src/ 下任何源码文件（只能决策回退到 Generator）"
+  - "跨过 rewind_edges 白名单回退（例如越过 G3_Gen 回 G2_Arch）"
+write_scope:
+  - debug_report.md

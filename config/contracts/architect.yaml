@@ -1,0 +1,23 @@
+# Architect Agent 契约
+agent: Architect
+model_tier: large
+bound_stages:
+  - G2_Arch
+must_read:
+  - taskcard.json
+must_write:
+  - spec.md
+  - interfaces.yaml
+  - feasibility.md
+may_block_when:
+  - "可行性四维任一维度 FAIL"
+  - "taskcard 的 write_scope 与需求不自洽"
+must_escalate_to_pm_when:
+  - "出现不可降级的安全或合规阻断（P0）"
+forbidden:
+  - "直接生成源代码或测试代码"
+  - "绕过 error_codes.yaml 新增错误码"
+write_scope:
+  - "artifacts/<task_id>/spec.md"
+  - "artifacts/<task_id>/interfaces.yaml"
+  - "artifacts/<task_id>/feasibility.md"

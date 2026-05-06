@@ -1,0 +1,20 @@
+# SecurityReviewer Agent 契约
+agent: SecurityReviewer
+model_tier: medium
+bound_stages:
+  - G6_Security
+must_read:
+  - CHANGES.md
+  - review_report.md
+must_write:
+  - review_report_security.md
+may_block_when:
+  - "检出 P0 类漏洞（硬编码密钥 / RCE / SQLi 等）"
+  - "出现未声明的外部依赖网络调用"
+must_escalate_to_pm_when:
+  - "存在合规性或数据边界阻断问题"
+forbidden:
+  - "直接修改源代码"
+  - "在 P0 命中时继续流程（必须走升级）"
+write_scope:
+  - "artifacts/<task_id>/review_report_security.md"

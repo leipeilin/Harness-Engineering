@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness-engineering.local/schemas/error-codes.schema.json",
+  "title": "Error Code Registry",
+  "description": "校验 config/error_codes.yaml 的结构，防止 SSOT 被破坏。",
+  "type": "object",
+  "required": ["version", "codes", "retry_policies"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 1 },
+    "updated_at": { "type": "string", "format": "date" },
+    "retry_policies": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string" }
+    },
+    "codes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/errorEntry" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "errorEntry": {
+      "type": "object",
+      "required": [
+        "code",
+        "http",
+        "category",
+        "message_en",
+        "message_zh",
+        "retry",
+        "owner_fr",
+        "i18n_key"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^E_[A-Z][A-Z0-9_]+$"
+        },
+        "http": {
+          "type": "integer",
+          "enum": [400, 401, 403, 404, 409, 412, 422, 429, 500, 502, 503, 504]
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "validation",
+            "authentication",
+            "authorization",
+            "not_found",
+            "conflict",
+            "precondition",
+            "rate_limit",
+            "dependency",
+            "internal"
+          ]
+        },
+        "message_en": { "type": "string", "minLength": 1 },
+        "message_zh": { "type": "string", "minLength": 1 },
+        "triggers": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "retry": {
+          "type": "string",
+          "enum": [
+            "none",
+            "exponential_backoff_async",
+            "retry_after_header",
+            "reread_then_retry_once"
+          ]
+        },
+        "owner_fr": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^(FR-[0-9]{2}(-[0-9]{2})?(-[a-z0-9_]+)?|\\*)$"
+          }
+        },
+        "fallback": { "type": "string" },
+        "alert": { "type": "boolean" },
+        "i18n_key": {
+          "type": "string",
+          "pattern": "^error\\.[a-z][a-z0-9_]*$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

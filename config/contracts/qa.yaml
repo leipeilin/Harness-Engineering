@@ -1,0 +1,23 @@
+# QA Agent 契约
+agent: QA
+model_tier: medium
+bound_stages:
+  - G7_Test
+must_read:
+  - CHANGES.md
+  - spec.md
+must_write:
+  - tests/*.py
+  - test_report.md
+  - coverage_report.json
+may_block_when:
+  - "覆盖率低于阈值（默认 60%）"
+  - "spec 中 FR 缺少 acceptance_criteria"
+must_escalate_to_pm_when: []
+forbidden:
+  - "修改源码（只能新增测试）"
+  - "跳过 spec 中声明的 golden_samples"
+write_scope:
+  - "artifacts/<task_id>/tests/"
+  - "artifacts/<task_id>/test_report.md"
+  - "artifacts/<task_id>/coverage_report.json"

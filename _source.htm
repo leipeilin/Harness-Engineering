@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Harness Engineering 多Agent系统 - 工作计划</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/remixicon/4.2.0/remixicon.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#6366f1',
+                        secondary: '#8b5cf6',
+                        accent: '#a78bfa',
+                        surface: '#1e1b4b',
+                        dark: '#0f0a2e',
+                        card: '#1a1744',
+                        success: '#10b981',
+                        warning: '#f59e0b',
+                        danger: '#ef4444',
+                        info: '#3b82f6',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+/* Harness Engineering 工作计划 - 自定义样式 */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #0f0a2e; }
+::-webkit-scrollbar-thumb { background: #6366f1; border-radius: 3px; }
+
+.nav-tab {
+    padding: 6px 14px; border-radius: 10px; font-size: 13px; color: #9ca3af;
+    transition: all 0.3s ease; cursor: pointer; border: none; background: transparent;
+    display: flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.nav-tab:hover { color: #e5e7eb; background: rgba(99, 102, 241, 0.1); }
+.nav-tab.active {
+    color: #fff; background: linear-gradient(135deg, #6366f1, #8b5cf6);
+    box-shadow: 0 2px 12px rgba(99, 102, 241, 0.3);
+}
+
+.tab-content { display: none; animation: fadeIn 0.4s ease; }
+.tab-content.active { display: block; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+.plan-card {
+    background: linear-gradient(145deg, #1a1744, #1e1b4b); border: 1px solid rgba(99, 102, 241, 0.12);
+    border-radius: 16px; padding: 24px; transition: all 0.3s ease;
+}
+.plan-card:hover { border-color: rgba(99, 102, 241, 0.3); box-shadow: 0 8px 32px rgba(99, 102, 241, 0.08); transform: translateY(-2px); }
+
+.stat-card {
+    background: linear-gradient(145deg, #1a1744, #1e1b4b); border: 1px solid rgba(99, 102, 241, 0.12);
+    border-radius: 16px; padding: 20px 24px; position: relative; overflow: hidden; transition: all 0.3s ease;
+}
+.stat-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; border-radius: 16px 16px 0 0; }
+.stat-card:hover { transform: translateY(-3px); box-shadow: 0 12px 40px rgba(99, 102, 241, 0.12); }
+.stat-card.purple::before { background: linear-gradient(90deg, #6366f1, #8b5cf6); }
+.stat-card.green::before { background: linear-gradient(90deg, #10b981, #34d399); }
+.stat-card.blue::before { background: linear-gradient(90deg, #3b82f6, #60a5fa); }
+.stat-card.amber::before { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.stat-card.red::before { background: linear-gradient(90deg, #ef4444, #f87171); }
+.stat-card.cyan::before { background: linear-gradient(90deg, #06b6d4, #22d3ee); }
+
+.agent-card {
+    background: linear-gradient(145deg, #1a1744, #1e1b4b); border: 1px solid rgba(99, 102, 241, 0.12);
+    border-radius: 16px; padding: 24px; transition: all 0.4s ease; position: relative; overflow: hidden;
+}
+.agent-card::after {
+    content: ''; position: absolute; top: -50%; left: -50%; width: 200%; height: 200%;
+    background: radial-gradient(circle, rgba(99, 102, 241, 0.03) 0%, transparent 70%); opacity: 0; transition: opacity 0.4s ease;
+}
+.agent-card:hover::after { opacity: 1; }
+.agent-card:hover { border-color: rgba(99, 102, 241, 0.3); transform: translateY(-4px); box-shadow: 0 16px 48px rgba(99, 102, 241, 0.1); }
+
+.phase-card {
+    background: linear-gradient(145deg, #1a1744, #1e1b4b); border: 1px solid rgba(99, 102, 241, 0.12);
+    border-radius: 16px; overflow: hidden; transition: all 0.3s ease;
+}
+.phase-card:hover { border-color: rgba(99, 102, 241, 0.25); box-shadow: 0 8px 32px rgba(99, 102, 241, 0.08); }
+.phase-header {
+    padding: 20px 24px; cursor: pointer; display: flex; align-items: center;
+    justify-content: space-between; transition: background 0.3s ease;
+}
+.phase-header:hover { background: rgba(99, 102, 241, 0.05); }
+.phase-body { max-height: 0; overflow: hidden; transition: max-height 0.5s ease; }
+.phase-body.open { max-height: 2000px; }
+
+.checklist-item {
+    display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px;
+    border-radius: 10px; transition: all 0.2s ease; cursor: pointer;
+}
+.checklist-item:hover { background: rgba(99, 102, 241, 0.06); }
+.checklist-item.checked .check-text { text-decoration: line-through; color: #6b7280; }
+.check-box {
+    width: 22px; height: 22px; min-width: 22px; border-radius: 6px; border: 2px solid #4b5563;
+    display: flex; align-items: center; justify-content: center; transition: all 0.2s ease; margin-top: 1px;
+}
+.checklist-item.checked .check-box { background: linear-gradient(135deg, #10b981, #34d399); border-color: #10b981; }
+
+.timeline-item { position: relative; padding-left: 40px; padding-bottom: 32px; }
+.timeline-item::before {
+    content: ''; position: absolute; left: 15px; top: 32px; bottom: 0; width: 2px;
+    background: linear-gradient(to bottom, rgba(99, 102, 241, 0.4), rgba(99, 102, 241, 0.1));
+}
+.timeline-item:last-child::before { display: none; }
+.timeline-dot { position: absolute; left: 6px; top: 6px; width: 20px; height: 20px; border-radius: 50%; border: 3px solid; background: #0f0a2e; z-index: 1; }
+
+.progress-bar { height: 8px; border-radius: 4px; background: rgba(99, 102, 241, 0.15); overflow: hidden; }
+.progress-fill { height: 100%; border-radius: 4px; transition: width 1s ease; background: linear-gradient(90deg, #6366f1, #8b5cf6); }
+
+.gate-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; letter-spacing: 0.5px; }
+.flow-line { stroke-dasharray: 8 4; animation: flowDash 1.5s linear infinite; }
+@keyframes flowDash { to { stroke-dashoffset: -24; } }
+@keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.4); } 50% { box-shadow: 0 0 0 8px rgba(99, 102, 241, 0); } }
+.pulse-glow { animation: pulse-glow 2s ease-in-out infinite; }
+
+.tooltip { position: relative; }
+.tooltip::after {
+    content: attr(data-tip); position: absolute; bottom: 100%; left: 50%;
+    transform: translateX(-50%) translateY(-4px); padding: 6px 12px; background: #1e1b4b;
+    border: 1px solid rgba(99, 102, 241, 0.3); border-radius: 8px; font-size: 12px; color: #e5e7eb;
+    white-space: nowrap; opacity: 0; pointer-events: none; transition: all 0.2s ease; z-index: 100;
+}
+.tooltip:hover::after { opacity: 1; transform: translateX(-50%) translateY(-8px); }
+
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 500; }
+.gantt-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(99, 102, 241, 0.06); }
+.gantt-bar { height: 28px; border-radius: 6px; position: relative; transition: all 0.3s ease; cursor: pointer; }
+.gantt-bar:hover { filter: brightness(1.2); transform: scaleY(1.15); }
+
+@media (max-width: 768px) { .nav-tab span { display: none; } }
+
+/* 实施方案文档样式 */
+.impl-anchor-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 10px;
+    font-size: 13px; color: #d1d5db; background: rgba(99, 102, 241, 0.08);
+    border: 1px solid rgba(99, 102, 241, 0.15); transition: all 0.3s ease; text-decoration: none; cursor: pointer;
+}
+.impl-anchor-btn:hover { color: #fff; background: rgba(99, 102, 241, 0.15); border-color: rgba(99, 102, 241, 0.3); transform: translateY(-1px); }
+
+.impl-step-card {
+    background: linear-gradient(145deg, #1a1744, #1e1b4b); border: 1px solid rgba(99, 102, 241, 0.12);
+    border-radius: 16px; overflow: hidden; transition: all 0.3s ease;
+}
+.impl-step-card:hover { border-color: rgba(99, 102, 241, 0.25); box-shadow: 0 8px 32px rgba(99, 102, 241, 0.08); }
+.impl-step-header {
+    padding: 20px 24px; cursor: pointer; display: flex; align-items: center;
+    justify-content: space-between; transition: background 0.3s ease; gap: 12px;
+}
+.impl-step-header:hover { background: rgba(99, 102, 241, 0.05); }
+.impl-step-number {
+    width: 44px; height: 44px; min-width: 44px; border-radius: 12px;
+    display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 14px;
+}
+.impl-step-body { max-height: 0; overflow: hidden; transition: max-height 0.5s ease; }
+.impl-step-body.open { max-height: 2000px; }
+.scroll-mt-24 { scroll-margin-top: 6rem; }
+    </style>
+</head>
+<body class="bg-dark text-gray-200 min-h-screen">
+    <!-- 顶部导航 -->
+    <nav class="fixed top-0 left-0 right-0 z-50 bg-dark/80 backdrop-blur-xl border-b border-primary/20">
+        <div class="max-w-[1600px] mx-auto px-6 py-3 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center">
+                    <i class="ri-robot-2-fill text-white text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">Harness Engineering</h1>
+                    <p class="text-xs text-gray-500">多Agent系统开发工作计划</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-4">
+                <div id="nav-tabs" class="hidden md:flex items-center gap-1 bg-surface/50 rounded-xl p-1">
+                    <button class="nav-tab active" data-tab="overview"><i class="ri-dashboard-3-line"></i> 总览</button>
+                    <button class="nav-tab" data-tab="phases"><i class="ri-flow-chart"></i> 阶段计划</button>
+                    <button class="nav-tab" data-tab="agents"><i class="ri-team-line"></i> Agent架构</button>
+                    <button class="nav-tab" data-tab="checklist"><i class="ri-checkbox-multiple-line"></i> 检查清单</button>
+                    <button class="nav-tab" data-tab="timeline"><i class="ri-calendar-schedule-line"></i> 时间线</button>
+                    <button class="nav-tab" data-tab="implementation"><i class="ri-file-text-line"></i> 实施方案</button>
+                </div>
+                <div class="flex items-center gap-2 text-sm text-gray-400">
+                    <i class="ri-time-line"></i>
+                    <span id="current-time"></span>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- 主内容区 -->
+    <main class="pt-20 pb-16 max-w-[1600px] mx-auto px-6">
+        <section id="tab-overview" class="tab-content active"><div id="overview-section"></div></section>
+        <section id="tab-phases" class="tab-content"><div id="phases-section"></div></section>
+        <section id="tab-agents" class="tab-content"><div id="agents-section"></div></section>
+        <section id="tab-checklist" class="tab-content"><div id="checklist-section"></div></section>
+        <section id="tab-timeline" class="tab-content"><div id="timeline-section"></div></section>
+        <section id="tab-implementation" class="tab-content"><div id="implementation-section"></div></section>
+    </main>
+
+    <!-- 页脚 -->
+    <footer class="border-t border-primary/10 py-6 text-center">
+        <p class="text-gray-500 text-sm mb-2">Harness Engineering 多Agent系统开发工作计划 v1.0</p>
+        <p>由 <a href="https://with.woa.com/" style="color: #8A2BE2;" target="_blank">With</a> 通过自然语言生成</p>
+    </footer>
+
+<script>
+// ==================== components.js 内联 ====================
+
+function renderOverview(container) {
+    container.innerHTML = `
+        <div class="mb-8">
+            <h2 class="text-2xl font-bold mb-2">
+                <i class="ri-dashboard-3-line text-primary mr-2"></i>项目总览
+            </h2>
+            <p class="text-gray-400">Harness Engineering 多Agent软件开发系统 — 完整工作计划与进度追踪</p>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
+            <div class="stat-card purple"><div class="text-xs text-gray-400 mb-1">开发阶段</div><div class="text-2xl font-bold text-white">6</div><div class="text-xs text-primary mt-1">个阶段</div></div>
+            <div class="stat-card green"><div class="text-xs text-gray-400 mb-1">Agent角色</div><div class="text-2xl font-bold text-white">8</div><div class="text-xs text-success mt-1">个角色</div></div>
+            <div class="stat-card blue"><div class="text-xs text-gray-400 mb-1">门控节点</div><div class="text-2xl font-bold text-white">8</div><div class="text-xs text-info mt-1">个Gate</div></div>
+            <div class="stat-card amber"><div class="text-xs text-gray-400 mb-1">检查项</div><div class="text-2xl font-bold text-white">42</div><div class="text-xs text-warning mt-1">项清单</div></div>
+            <div class="stat-card red"><div class="text-xs text-gray-400 mb-1">风险项</div><div class="text-2xl font-bold text-white">8</div><div class="text-xs text-danger mt-1">需关注</div></div>
+            <div class="stat-card cyan"><div class="text-xs text-gray-400 mb-1">预计工期</div><div class="text-2xl font-bold text-white">35</div><div class="text-xs text-cyan-400 mt-1">工作日</div></div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+            <div class="plan-card"><h3 class="text-lg font-semibold mb-4 flex items-center gap-2"><i class="ri-radar-line text-primary"></i> 能力覆盖雷达</h3><div id="radar-chart" style="height: 320px;"></div></div>
+            <div class="plan-card"><h3 class="text-lg font-semibold mb-4 flex items-center gap-2"><i class="ri-bar-chart-grouped-line text-primary"></i> 甘特图 — 阶段排期</h3><div id="gantt-chart" style="height: 320px;"></div></div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+            <div class="plan-card"><h3 class="text-lg font-semibold mb-4 flex items-center gap-2"><i class="ri-error-warning-line text-danger"></i> 风险矩阵</h3><div id="risk-chart" style="height: 320px;"></div></div>
+            <div class="plan-card"><h3 class="text-lg font-semibold mb-4 flex items-center gap-2"><i class="ri-shield-star-line text-primary"></i> 核心设计原则</h3><div class="space-y-3 mt-2">${renderPrinciples()}</div></div>
+        </div>
+        <div class="plan-card"><h3 class="text-lg font-semibold mb-4 flex items-center gap-2"><i class="ri-stack-line text-primary"></i> 推荐技术栈</h3><div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">${renderTechStack()}</div></div>
+    `;
+}
+
+function renderPrinciples() {
+    const principles = [
+        { icon: 'ri-lock-line', color: 'text-danger', title: '最小权限原则', desc: '审查Agent物理上无Write/Edit权限，只审不改' },
+        { icon: 'ri-gate-line', color: 'text-warning', title: '门控状态机', desc: '8个Gate节点，每个阶段必须PASS才能进入下一步' },
+        { icon: 'ri-loop-left-line', color: 'text-info', title: '反馈闭环', desc: '失败自动回退到Debugger，最多重试3次后升级人类' },
+        { icon: 'ri-eye-line', color: 'text-cyan-400', title: 'Hook拦截', desc: 'PreToolUse/PostToolUse全程监控Agent行为' },
+        { icon: 'ri-brain-line', color: 'text-purple-400', title: '模型分级', desc: 'opus用于推理判断，sonnet用于快速执行' },
+        { icon: 'ri-file-reduce-line', color: 'text-success', title: '上下文压缩', desc: '每个阶段只传递必要信息，防止上下文溢出' },
+        { icon: 'ri-user-heart-line', color: 'text-pink-400', title: '人类兜底', desc: '超过重试上限自动升级到人类介入' },
+        { icon: 'ri-shield-check-line', color: 'text-emerald-400', title: '安全独立', desc: '安全审查独立于功能审查，不受功能压力影响' }
+    ];
+    return principles.map(p => `
+        <div class="flex items-start gap-3 p-3 rounded-xl bg-surface/30 hover:bg-surface/50 transition-colors">
+            <div class="w-9 h-9 min-w-[36px] rounded-lg bg-primary/10 flex items-center justify-center"><i class="${p.icon} ${p.color} text-lg"></i></div>
+            <div><div class="text-sm font-semibold text-white">${p.title}</div><div class="text-xs text-gray-400 mt-0.5">${p.desc}</div></div>
+        </div>
+    `).join('');
+}
+
+function renderTechStack() {
+    const techs = [
+        { name: 'Claude Opus', tag: '推理', color: 'bg-purple-500/20 text-purple-300' },
+        { name: 'Claude Sonnet', tag: '执行', color: 'bg-blue-500/20 text-blue-300' },
+        { name: 'Python', tag: '后端', color: 'bg-yellow-500/20 text-yellow-300' },
+        { name: 'TypeScript', tag: '类型', color: 'bg-blue-500/20 text-blue-300' },
+        { name: 'FastAPI', tag: 'API', color: 'bg-green-500/20 text-green-300' },
+        { name: 'Redis', tag: '缓存', color: 'bg-red-500/20 text-red-300' },
+        { name: 'PostgreSQL', tag: '存储', color: 'bg-cyan-500/20 text-cyan-300' },
+        { name: 'Docker', tag: '容器', color: 'bg-blue-500/20 text-blue-300' },
+        { name: 'Prometheus', tag: '监控', color: 'bg-orange-500/20 text-orange-300' },
+        { name: 'Grafana', tag: '可视化', color: 'bg-amber-500/20 text-amber-300' },
+        { name: 'pytest', tag: '测试', color: 'bg-green-500/20 text-green-300' },
+        { name: 'Git', tag: '版本', color: 'bg-gray-500/20 text-gray-300' }
+    ];
+    return techs.map(t => `
+        <div class="flex items-center gap-2 p-3 rounded-xl bg-surface/30 hover:bg-surface/50 transition-colors">
+            <span class="text-sm font-medium text-white">${t.name}</span><span class="tag ${t.color}">${t.tag}</span>
+        </div>
+    `).join('');
+}
+
+// ==================== 阶段计划 ====================
+function renderPhases(container) {
+    container.innerHTML = `
+        <div class="mb-8"><h2 class="text-2xl font-bold mb-2"><i class="ri-flow-chart text-primary mr-2"></i>阶段计划</h2><p class="text-gray-400">6大开发阶段 × 8个门控节点，确保每一步都经过严格验证</p></div>
+        <div class="space-y-4" id="phases-list"></div>
+    `;
+    const list = document.getElementById('phases-list');
+    getPhases().forEach((phase, idx) => { list.innerHTML += renderPhaseCard(phase, idx); });
+    list.querySelectorAll('.phase-header').forEach(header => {
+        header.addEventListener('click', () => {
+            const body = header.nextElementSibling;
+            const icon = header.querySelector('.toggle-icon');
+            body.classList.toggle('open');
+            icon.style.transform = body.classList.contains('open') ? 'rotate(180deg)' : '';
+        });
+    });
+}
+
+function renderPhaseCard(phase, idx) {
+    const colorMap = ['#6366f1', '#8b5cf6', '#3b82f6', '#06b6d4', '#10b981', '#f59e0b'];
+    const color = colorMap[idx] || '#6366f1';
+    return `
+        <div class="phase-card">
+            <div class="phase-header">
+                <div class="flex items-center gap-4">
+                    <div class="w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold text-lg" style="background: ${color}; box-shadow: 0 4px 16px ${color}40;">${idx + 1}</div>
+                    <div><div class="text-lg font-bold text-white">${phase.title}</div><div class="text-sm text-gray-400">${phase.subtitle}</div></div>
+                </div>
+                <div class="flex items-center gap-4">
+                    <div class="hidden md:flex items-center gap-2">
+                        <span class="tag bg-primary/20 text-primary">${phase.duration}</span>
+                        ${phase.gates.map(g => `<span class="gate-badge bg-warning/20 text-warning"><i class="ri-door-lock-line"></i> ${g}</span>`).join('')}
+                    </div>
+                    <i class="ri-arrow-down-s-line text-gray-400 text-xl toggle-icon transition-transform duration-300"></i>
+                </div>
+            </div>
+            <div class="phase-body">
+                <div class="px-6 pb-6"><div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+                    <div><h4 class="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2"><i class="ri-list-check-2 text-primary"></i> 核心任务</h4><div class="space-y-2">${phase.tasks.map(t => `<div class="flex items-start gap-2 text-sm"><i class="ri-checkbox-circle-line text-success mt-0.5"></i><span class="text-gray-300">${t}</span></div>`).join('')}</div></div>
+                    <div><h4 class="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2"><i class="ri-file-list-3-line text-warning"></i> 交付物</h4><div class="space-y-2">${phase.deliverables.map(d => `<div class="flex items-start gap-2 text-sm"><i class="ri-file-check-line text-warning mt-0.5"></i><span class="text-gray-300">${d}</span></div>`).join('')}</div>
+                    <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-3 flex items-center gap-2"><i class="ri-door-lock-line text-danger"></i> 门控条件</h4><div class="space-y-2">${phase.gateConditions.map(g => `<div class="flex items-start gap-2 text-sm"><i class="ri-shield-check-line text-danger mt-0.5"></i><span class="text-gray-300">${g}</span></div>`).join('')}</div></div>
+                </div></div>
+            </div>
+        </div>
+    `;
+}
+
+// ==================== Agent架构 ====================
+function renderAgents(container) {
+    container.innerHTML = `
+        <div class="mb-8"><h2 class="text-2xl font-bold mb-2"><i class="ri-team-line text-primary mr-2"></i>Agent 架构设计</h2><p class="text-gray-400">8个专职Agent + 门控状态机 + Hook管道，构建完整的自动化开发流水线</p></div>
+        <div class="plan-card mb-8"><h3 class="text-lg font-semibold mb-4 flex items-center gap-2"><i class="ri-git-branch-line text-primary"></i> Agent 协作流程图</h3><div id="agent-flow-chart" style="height: 360px;"></div></div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">${getAgents().map(a => renderAgentCard(a)).join('')}</div>
+        <div class="plan-card mb-8"><h3 class="text-lg font-semibold mb-4 flex items-center gap-2"><i class="ri-key-2-line text-warning"></i> 权限矩阵</h3><div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-primary/20"><th class="text-left py-3 px-4 text-gray-400 font-medium">Agent</th><th class="text-center py-3 px-4 text-gray-400 font-medium">Read</th><th class="text-center py-3 px-4 text-gray-400 font-medium">Write</th><th class="text-center py-3 px-4 text-gray-400 font-medium">Edit</th><th class="text-center py-3 px-4 text-gray-400 font-medium">Execute</th><th class="text-center py-3 px-4 text-gray-400 font-medium">Approve</th><th class="text-left py-3 px-4 text-gray-400 font-medium">模型</th></tr></thead><tbody>${getAgents().map(a => `<tr class="border-b border-primary/10 hover:bg-primary/5 transition-colors"><td class="py-3 px-4 font-medium text-white">${a.name}</td><td class="text-center py-3 px-4">${a.permissions.read ? '<i class="ri-check-line text-success"></i>' : '<i class="ri-close-line text-danger"></i>'}</td><td class="text-center py-3 px-4">${a.permissions.write ? '<i class="ri-check-line text-success"></i>' : '<i class="ri-close-line text-danger"></i>'}</td><td class="text-center py-3 px-4">${a.permissions.edit ? '<i class="ri-check-line text-success"></i>' : '<i class="ri-close-line text-danger"></i>'}</td><td class="text-center py-3 px-4">${a.permissions.execute ? '<i class="ri-check-line text-success"></i>' : '<i class="ri-close-line text-danger"></i>'}</td><td class="text-center py-3 px-4">${a.permissions.approve ? '<i class="ri-check-line text-success"></i>' : '<i class="ri-close-line text-danger"></i>'}</td><td class="py-3 px-4"><span class="tag ${a.model === 'opus' ? 'bg-purple-500/20 text-purple-300' : 'bg-blue-500/20 text-blue-300'}">${a.model}</span></td></tr>`).join('')}</tbody></table></div></div>
+        <div class="plan-card"><h3 class="text-lg font-semibold mb-4 flex items-center gap-2"><i class="ri-door-lock-line text-warning"></i> 8-Gate 状态机</h3><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">${getGates().map((g, i) => `<div class="p-4 rounded-xl bg-surface/40 border border-primary/10 hover:border-warning/30 transition-all"><div class="flex items-center gap-2 mb-2"><span class="w-8 h-8 rounded-lg bg-warning/20 flex items-center justify-center text-warning font-bold text-sm">G${i}</span><span class="text-sm font-semibold text-white">${g.name}</span></div><p class="text-xs text-gray-400 mb-2">${g.desc}</p><div class="text-xs text-gray-500"><span class="text-warning">条件:</span> ${g.condition}</div></div>`).join('')}</div></div>
+    `;
+}
+
+function renderAgentCard(agent) {
+    return `
+        <div class="agent-card">
+            <div class="flex items-center gap-3 mb-3">
+                <div class="w-11 h-11 rounded-xl flex items-center justify-center text-xl" style="background: ${agent.color}20; color: ${agent.color};"><i class="${agent.icon}"></i></div>
+                <div><div class="text-sm font-bold text-white">${agent.name}</div><div class="flex items-center gap-2 mt-0.5"><span class="tag ${agent.model === 'opus' ? 'bg-purple-500/20 text-purple-300' : 'bg-blue-500/20 text-blue-300'}">${agent.model}</span><span class="tag ${agent.permissions.write ? 'bg-success/20 text-success' : 'bg-danger/20 text-danger'}">${agent.permissions.write ? '可写' : '只读'}</span></div></div>
+            </div>
+            <p class="text-xs text-gray-400 mb-3">${agent.desc}</p>
+            <div class="space-y-1">${agent.responsibilities.map(r => `<div class="flex items-start gap-1.5 text-xs text-gray-300"><i class="ri-arrow-right-s-line text-primary mt-0.5"></i>${r}</div>`).join('')}</div>
+        </div>
+    `;
+}
+
+// ==================== 检查清单 ====================
+function renderChecklist(container) {
+    container.innerHTML = `
+        <div class="mb-8"><h2 class="text-2xl font-bold mb-2"><i class="ri-checkbox-multiple-line text-primary mr-2"></i>检查清单</h2><p class="text-gray-400">42项关键检查项，覆盖开发全生命周期，点击可标记完成状态</p></div>
+        <div class="plan-card mb-6"><div class="flex items-center justify-between mb-3"><span class="text-sm text-gray-300">总体完成进度</span><span id="checklist-progress-text" class="text-sm font-bold text-primary">0 / 42</span></div><div class="progress-bar"><div id="checklist-progress-bar" class="progress-fill" style="width: 0%"></div></div></div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6" id="checklist-grid"></div>
+    `;
+    const grid = document.getElementById('checklist-grid');
+    getChecklistCategories().forEach(cat => { grid.innerHTML += renderChecklistCategory(cat); });
+    grid.querySelectorAll('.checklist-item').forEach(item => {
+        item.addEventListener('click', () => { item.classList.toggle('checked'); updateChecklistProgress(); });
+    });
+}
+
+function renderChecklistCategory(cat) {
+    return `
+        <div class="plan-card"><h3 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="${cat.icon}" style="color: ${cat.color}"></i><span>${cat.title}</span><span class="text-xs text-gray-500 ml-auto">${cat.items.length}项</span></h3><div class="space-y-1">${cat.items.map((item, i) => `<div class="checklist-item" data-cat="${cat.id}" data-idx="${i}"><div class="check-box"><i class="ri-check-line text-white text-xs"></i></div><div><div class="check-text text-sm text-gray-200">${item.text}</div>${item.note ? `<div class="text-xs text-gray-500 mt-0.5">${item.note}</div>` : ''}</div></div>`).join('')}</div></div>
+    `;
+}
+
+function updateChecklistProgress() {
+    const total = document.querySelectorAll('.checklist-item').length;
+    const checked = document.querySelectorAll('.checklist-item.checked').length;
+    const pct = total > 0 ? Math.round((checked / total) * 100) : 0;
+    const textEl = document.getElementById('checklist-progress-text');
+    const barEl = document.getElementById('checklist-progress-bar');
+    if (textEl) textEl.textContent = `${checked} / ${total}`;
+    if (barEl) barEl.style.width = `${pct}%`;
+}
+
+// ==================== 时间线 ====================
+function renderTimeline(container) {
+    container.innerHTML = `
+        <div class="mb-8"><h2 class="text-2xl font-bold mb-2"><i class="ri-calendar-schedule-line text-primary mr-2"></i>开发时间线</h2><p class="text-gray-400">35个工作日，从基础设施搭建到最终部署上线的完整路线图</p></div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="lg:col-span-2"><div class="plan-card"><div id="timeline-list" class="pt-2"></div></div></div>
+            <div>
+                <div class="plan-card mb-6"><h3 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-flag-line text-warning"></i> 关键里程碑</h3><div class="space-y-3">${getMilestones().map(m => `<div class="flex items-start gap-3 p-3 rounded-xl bg-surface/30"><div class="w-8 h-8 min-w-[32px] rounded-lg flex items-center justify-center text-sm font-bold" style="background: ${m.color}20; color: ${m.color};">${m.day}</div><div><div class="text-sm font-medium text-white">${m.title}</div><div class="text-xs text-gray-400 mt-0.5">${m.desc}</div></div></div>`).join('')}</div></div>
+                <div class="plan-card"><h3 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-team-line text-info"></i> 团队配置建议</h3><div class="space-y-2">${getTeamConfig().map(t => `<div class="flex items-center justify-between p-3 rounded-xl bg-surface/30"><div class="flex items-center gap-2"><i class="${t.icon} text-primary"></i><span class="text-sm text-gray-200">${t.role}</span></div><span class="tag bg-primary/20 text-primary">${t.count}人</span></div>`).join('')}</div></div>
+            </div>
+        </div>
+    `;
+    const list = document.getElementById('timeline-list');
+    getTimelineItems().forEach(item => { list.innerHTML += renderTimelineItem(item); });
+}
+
+function renderTimelineItem(item) {
+    return `
+        <div class="timeline-item"><div class="timeline-dot" style="border-color: ${item.color};"></div><div class="mb-1"><span class="text-xs font-medium px-2 py-0.5 rounded-full" style="background: ${item.color}20; color: ${item.color};">第${item.startDay}-${item.endDay}天</span></div><h4 class="text-base font-semibold text-white mt-2">${item.title}</h4><p class="text-sm text-gray-400 mt-1">${item.desc}</p><div class="flex flex-wrap gap-2 mt-3">${item.tags.map(t => `<span class="tag bg-surface/60 text-gray-300 border border-primary/10">${t}</span>`).join('')}</div></div>
+    `;
+}
+
+// ==================== 数据定义 ====================
+function getPhases() {
+    return [
+        { title: '阶段一：基础设施搭建', subtitle: '项目初始化、开发环境、CI/CD管道', duration: '7天', gates: ['G0', 'G1'],
+          tasks: ['初始化项目仓库与分支策略（GitFlow）','搭建开发环境（Docker Compose + 本地开发配置）','配置CI/CD管道（GitHub Actions / Jenkins）','建立代码规范（ESLint/Prettier/Black）','搭建日志与监控基础设施（Prometheus + Grafana）','设计数据库Schema与迁移策略','编写项目README与开发者文档'],
+          deliverables: ['可运行的开发环境','CI/CD管道配置文件','代码规范配置文件','数据库初始Schema'],
+          gateConditions: ['G0: 所有开发者可在5分钟内启动本地环境','G1: CI管道可自动运行lint + 单元测试'] },
+        { title: '阶段二：Agent核心开发', subtitle: '6个核心Agent的实现与单元测试', duration: '10天', gates: ['G2', 'G3'],
+          tasks: ['实现Planner Agent（需求解析 + 任务拆解）','实现Generator Agent（代码生成 + 文件操作）','实现Code Reviewer Agent（代码审查 + 评分）','实现Security Reviewer Agent（安全扫描 + 漏洞检测）','实现QA Engineer Agent（测试生成 + 执行验证）','实现Debugger Agent（错误定位 + 修复建议）','为每个Agent编写完整的单元测试（覆盖率>80%）','实现Agent间的消息传递协议'],
+          deliverables: ['6个Agent的完整实现代码','单元测试套件（覆盖率>80%）','Agent API文档','消息协议规范文档'],
+          gateConditions: ['G2: 每个Agent可独立运行并通过单元测试','G3: Agent间消息传递协议验证通过'] },
+        { title: '阶段三：门控系统实现', subtitle: '8-Gate状态机 + 权限控制 + 流转引擎', duration: '8天', gates: ['G4'],
+          tasks: ['设计并实现8-Gate状态机引擎','实现门控条件评估器（支持多条件组合）','实现权限控制矩阵（RBAC模型）','实现状态流转日志与审计追踪','实现失败回退机制（自动路由到Debugger）','实现重试计数器与人类升级机制（MAX_RETRY=3）','实现死循环检测算法'],
+          deliverables: ['状态机引擎代码','权限控制模块','审计日志系统','回退与重试机制'],
+          gateConditions: ['G4: 状态机可正确处理所有正常/异常流转路径'] },
+        { title: '阶段四：Hook管道与监控', subtitle: 'PreToolUse/PostToolUse钩子 + Observer + 上下文管理', duration: '8天', gates: ['G5'],
+          tasks: ['实现PreToolUse Hook（工具调用前拦截与验证）','实现PostToolUse Hook（工具调用后结果验证）','实现OnError Hook（错误降级策略）','实现OnTimeout Hook（超时处理策略）','实现Observer Agent（全程行为监控）','实现Summarizer Agent（上下文压缩）','实现上下文传递策略（按阶段裁剪）','搭建实时监控仪表盘'],
+          deliverables: ['Hook管道框架','Observer监控模块','上下文管理器','监控仪表盘'],
+          gateConditions: ['G5: Hook可正确拦截并处理所有预定义场景'] },
+        { title: '阶段五：集成测试与优化', subtitle: '端到端测试 + 性能优化 + 安全加固', duration: '8天', gates: ['G6', 'G7'],
+          tasks: ['编写端到端集成测试用例（覆盖完整工作流）','执行多场景压力测试（并发、大文件、复杂需求）','性能基准测试与瓶颈优化','安全渗透测试（权限绕过、注入攻击等）','上下文溢出边界测试','失败恢复与回退路径验证','成本优化（模型调用次数、Token消耗分析）','编写运维手册与故障排查指南'],
+          deliverables: ['集成测试报告','性能基准报告','安全审计报告','运维手册'],
+          gateConditions: ['G6: 所有集成测试通过，无P0/P1级别Bug','G7: 安全审计无高危漏洞，性能达标'] },
+        { title: '阶段六：部署与上线', subtitle: '生产环境部署 + 灰度发布 + 监控告警', duration: '5天', gates: ['G8'],
+          tasks: ['配置生产环境基础设施（K8s / Docker Swarm）','配置生产级监控与告警规则','执行灰度发布（10% → 50% → 100%）','配置自动扩缩容策略','建立值班与应急响应机制','编写用户使用文档与API文档','进行上线后回归验证'],
+          deliverables: ['生产环境部署配置','监控告警规则','用户文档','应急响应预案'],
+          gateConditions: ['G8: 灰度发布无异常，监控指标全部达标，正式上线'] }
+    ];
+}
+
+function getAgents() {
+    return [
+        { name: 'Planner', icon: 'ri-mind-map', color: '#6366f1', model: 'opus', desc: '需求分析与任务规划，将用户需求拆解为结构化任务卡', permissions: { read: true, write: false, edit: false, execute: false, approve: false }, responsibilities: ['解析用户需求意图','拆解为原子任务卡','确定任务优先级与依赖','生成执行计划'] },
+        { name: 'Architect', icon: 'ri-building-2-line', color: '#8b5cf6', model: 'opus', desc: '技术方案审查，确保代码符合架构约束和设计模式', permissions: { read: true, write: false, edit: false, execute: false, approve: true }, responsibilities: ['审查技术方案合理性','验证架构约束','评估技术债务','提供架构建议'] },
+        { name: 'Generator', icon: 'ri-code-s-slash-line', color: '#3b82f6', model: 'sonnet', desc: '代码生成与文件操作，是唯一的"主力开发者"角色', permissions: { read: true, write: true, edit: true, execute: true, approve: false }, responsibilities: ['根据任务卡生成代码','创建/修改/删除文件','安装依赖包','执行构建命令'] },
+        { name: 'Code Reviewer', icon: 'ri-search-eye-line', color: '#10b981', model: 'opus', desc: '代码质量审查，只审不改，保证审查独立性', permissions: { read: true, write: false, edit: false, execute: false, approve: true }, responsibilities: ['审查代码质量与规范','检查逻辑正确性','评估可维护性','输出PASS/FAIL判定'] },
+        { name: 'Security Reviewer', icon: 'ri-shield-keyhole-line', color: '#ef4444', model: 'opus', desc: '独立安全门禁，不受功能压力影响的安全审计', permissions: { read: true, write: false, edit: false, execute: false, approve: true }, responsibilities: ['扫描安全漏洞','检查敏感信息泄露','验证权限控制','输出安全评级'] },
+        { name: 'QA Engineer', icon: 'ri-bug-line', color: '#06b6d4', model: 'sonnet', desc: '质量保证，只验证不修改，保证测试客观性', permissions: { read: true, write: false, edit: false, execute: true, approve: true }, responsibilities: ['生成测试用例','执行自动化测试','验证功能正确性','输出测试报告'] },
+        { name: 'Debugger', icon: 'ri-tools-line', color: '#f59e0b', model: 'sonnet', desc: '仅在失败路径激活，做最小化修复', permissions: { read: true, write: true, edit: true, execute: true, approve: false }, responsibilities: ['分析失败原因','定位问题代码','执行最小化修复','重新提交审查'] },
+        { name: 'Observer', icon: 'ri-eye-line', color: '#a78bfa', model: 'sonnet', desc: '全程监控各Agent行为，检测异常模式和任务漂移', permissions: { read: true, write: false, edit: false, execute: false, approve: false }, responsibilities: ['监控Agent行为模式','检测任务漂移','识别死循环','触发告警'] }
+    ];
+}
+
+function getGates() {
+    return [
+        { name: '需求理解', desc: '验证需求是否被正确理解和记录', condition: '需求文档完整且无歧义' },
+        { name: '任务拆解', desc: '验证任务拆解的合理性和完整性', condition: '所有任务卡有明确的输入输出' },
+        { name: '规划审查', desc: '审查技术方案和执行计划', condition: 'Architect审查通过' },
+        { name: '代码生成', desc: '验证代码是否按规范生成', condition: '代码通过lint检查' },
+        { name: '代码审查', desc: '代码质量和安全双重审查', condition: 'Code+Security Reviewer均PASS' },
+        { name: '测试执行', desc: '自动化测试全部通过', condition: '测试覆盖率>80%且无失败' },
+        { name: '测试审查', desc: '测试结果和质量评估', condition: 'QA Engineer确认PASS' },
+        { name: '终审交付', desc: '最终确认并部署上线', condition: '所有前置Gate均为PASS' }
+    ];
+}
+
+function getChecklistCategories() {
+    return [
+        { id: 'infra', title: '基础设施', icon: 'ri-server-line', color: '#6366f1', items: [
+            { text: '项目仓库初始化（含.gitignore、LICENSE）', note: '使用GitFlow分支策略' },{ text: 'Docker Compose开发环境配置', note: '确保一键启动' },{ text: 'CI/CD管道配置并验证', note: 'push触发lint+test' },{ text: '代码规范工具配置（ESLint/Black等）' },{ text: '日志收集与监控基础设施' },{ text: '数据库Schema设计与迁移脚本' },{ text: '环境变量与密钥管理方案' }] },
+        { id: 'agent', title: 'Agent开发', icon: 'ri-robot-2-line', color: '#8b5cf6', items: [
+            { text: 'Planner Agent实现与测试', note: '需求解析+任务拆解' },{ text: 'Architect Agent实现与测试', note: '架构审查+方案评估' },{ text: 'Generator Agent实现与测试', note: '代码生成+文件操作' },{ text: 'Code Reviewer Agent实现与测试', note: '代码审查+评分' },{ text: 'Security Reviewer Agent实现与测试', note: '安全扫描+漏洞检测' },{ text: 'QA Engineer Agent实现与测试', note: '测试生成+执行验证' },{ text: 'Debugger Agent实现与测试', note: '错误定位+修复' },{ text: 'Observer Agent实现与测试', note: '行为监控+异常检测' },{ text: 'Agent间消息传递协议实现' }] },
+        { id: 'gate', title: '门控系统', icon: 'ri-door-lock-line', color: '#f59e0b', items: [
+            { text: '8-Gate状态机引擎实现' },{ text: '门控条件评估器（多条件组合）' },{ text: '权限控制矩阵（RBAC）' },{ text: '状态流转审计日志' },{ text: '失败回退机制' },{ text: '重试计数器（MAX_RETRY=3）' },{ text: '死循环检测算法' },{ text: '人类升级机制（Human-in-the-loop）' }] },
+        { id: 'hook', title: 'Hook管道', icon: 'ri-flashlight-line', color: '#06b6d4', items: [
+            { text: 'PreToolUse Hook实现', note: '工具调用前验证' },{ text: 'PostToolUse Hook实现', note: '调用后结果验证' },{ text: 'OnError Hook实现', note: '错误降级策略' },{ text: 'OnTimeout Hook实现', note: '超时处理策略' },{ text: '上下文压缩策略实现' },{ text: '上下文传递裁剪规则' }] },
+        { id: 'test', title: '测试与质量', icon: 'ri-test-tube-line', color: '#10b981', items: [
+            { text: '单元测试覆盖率>80%' },{ text: '端到端集成测试用例' },{ text: '多场景压力测试' },{ text: '安全渗透测试' },{ text: '上下文溢出边界测试' },{ text: '失败恢复路径验证' }] },
+        { id: 'deploy', title: '部署与运维', icon: 'ri-rocket-2-line', color: '#ef4444', items: [
+            { text: '生产环境基础设施配置' },{ text: '监控告警规则配置' },{ text: '灰度发布策略（10%→50%→100%）' },{ text: '自动扩缩容策略' },{ text: '值班与应急响应机制' },{ text: '用户文档与API文档' }] }
+    ];
+}
+
+function getTimelineItems() {
+    return [
+        { startDay: 1, endDay: 7, title: '阶段一：基础设施搭建', desc: '项目初始化、开发环境搭建、CI/CD管道配置、代码规范建立', color: '#6366f1', tags: ['Docker', 'CI/CD', 'Git', '代码规范'] },
+        { startDay: 6, endDay: 15, title: '阶段二：Agent核心开发', desc: '实现6个核心Agent（Planner/Generator/Reviewer/Security/QA/Debugger）+ 单元测试', color: '#8b5cf6', tags: ['Claude API', 'Python', '单元测试', '消息协议'] },
+        { startDay: 13, endDay: 20, title: '阶段三：门控系统实现', desc: '8-Gate状态机引擎、权限控制、失败回退、死循环检测', color: '#3b82f6', tags: ['状态机', 'RBAC', '审计日志', '回退机制'] },
+        { startDay: 19, endDay: 26, title: '阶段四：Hook管道与监控', desc: 'PreToolUse/PostToolUse钩子、Observer监控、上下文管理', color: '#06b6d4', tags: ['Hook', 'Observer', '上下文压缩', '监控'] },
+        { startDay: 25, endDay: 32, title: '阶段五：集成测试与优化', desc: '端到端测试、压力测试、安全渗透、性能优化、成本分析', color: '#10b981', tags: ['E2E测试', '压力测试', '安全审计', '性能优化'] },
+        { startDay: 31, endDay: 35, title: '阶段六：部署与上线', desc: '生产环境部署、灰度发布、监控告警、应急响应机制', color: '#f59e0b', tags: ['K8s', '灰度发布', '监控告警', '运维手册'] }
+    ];
+}
+
+function getMilestones() {
+    return [
+        { day: 'D7', title: '环境就绪', desc: '开发环境+CI/CD管道可用', color: '#6366f1' },
+        { day: 'D15', title: 'Agent就绪', desc: '所有Agent独立测试通过', color: '#8b5cf6' },
+        { day: 'D20', title: '门控就绪', desc: '状态机引擎验证通过', color: '#3b82f6' },
+        { day: 'D26', title: '管道就绪', desc: 'Hook+监控系统上线', color: '#06b6d4' },
+        { day: 'D32', title: '测试通过', desc: '所有测试通过，安全达标', color: '#10b981' },
+        { day: 'D35', title: '正式上线', desc: '灰度发布完成，全量上线', color: '#f59e0b' }
+    ];
+}
+
+function getTeamConfig() {
+    return [
+        { icon: 'ri-user-star-line', role: 'AI工程师（Agent开发）', count: '2-3' },
+        { icon: 'ri-code-s-slash-line', role: '后端工程师（基础设施）', count: '1-2' },
+        { icon: 'ri-shield-line', role: '安全工程师', count: '1' },
+        { icon: 'ri-bug-line', role: 'QA工程师', count: '1' },
+        { icon: 'ri-settings-3-line', role: 'DevOps工程师', count: '1' },
+        { icon: 'ri-user-settings-line', role: '项目经理', count: '1' }
+    ];
+}
+
+// ==================== implementation.js 内联 ====================
+function renderImplementation(container) {
+    container.innerHTML = `
+        <div class="mb-8"><h2 class="text-2xl font-bold mb-2"><i class="ri-file-text-line text-primary mr-2"></i>详细实施方案文档</h2><p class="text-gray-400">Harness Engineering 多Agent系统 — 完整实施方案，涵盖步骤分解、资源规划、效果评估与落地保障</p></div>
+        <div class="plan-card mb-8"><div class="flex flex-wrap gap-3"><a href="#impl-steps" class="impl-anchor-btn"><i class="ri-list-ordered"></i> 实施步骤分解</a><a href="#impl-resources" class="impl-anchor-btn"><i class="ri-team-line"></i> 资源需求规划</a><a href="#impl-effects" class="impl-anchor-btn"><i class="ri-line-chart-line"></i> 预期效果评估</a><a href="#impl-guarantee" class="impl-anchor-btn"><i class="ri-shield-star-line"></i> 落地保障措施</a></div></div>
+        <div id="impl-steps" class="mb-10 scroll-mt-24"><div class="flex items-center gap-3 mb-6"><div class="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-white font-bold">1</div><div><h3 class="text-xl font-bold text-white">实施步骤分解</h3><p class="text-sm text-gray-400">分阶段操作流程 × 关键任务 × 时间节点 × 依赖关系</p></div></div><div class="plan-card mb-6"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-git-merge-line text-primary"></i> 阶段依赖关系与关键路径</h4><div id="dependency-chart" style="height: 300px;"></div></div><div class="space-y-4" id="impl-steps-list"></div></div>
+        <div id="impl-resources" class="mb-10 scroll-mt-24"><div class="flex items-center gap-3 mb-6"><div class="w-10 h-10 rounded-xl bg-gradient-to-br from-info to-cyan-400 flex items-center justify-center text-white font-bold">2</div><div><h3 class="text-xl font-bold text-white">资源需求规划</h3><p class="text-sm text-gray-400">人力配置 × 技术资源 × 预算明细 × 成本控制</p></div></div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6"><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-user-star-line text-primary"></i> 人力资源配置</h4><div class="space-y-3" id="hr-list"></div></div><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-money-cny-circle-line text-warning"></i> 预算分布</h4><div id="budget-chart" style="height: 300px;"></div></div></div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6"><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-computer-line text-info"></i> 技术资源清单</h4><div class="space-y-2" id="tech-resource-list"></div></div><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-funds-line text-success"></i> 成本控制方案</h4><div class="space-y-3" id="cost-control-list"></div></div></div>
+            <div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-file-list-2-line text-warning"></i> 预算明细表（单位：万元）</h4><div class="overflow-x-auto" id="budget-table-container"></div></div>
+        </div>
+        <div id="impl-effects" class="mb-10 scroll-mt-24"><div class="flex items-center gap-3 mb-6"><div class="w-10 h-10 rounded-xl bg-gradient-to-br from-success to-emerald-400 flex items-center justify-center text-white font-bold">3</div><div><h3 class="text-xl font-bold text-white">预期效果评估</h3><p class="text-sm text-gray-400">量化指标 × 效果追踪 × 风险评估 × 应对策略</p></div></div>
+            <div class="plan-card mb-6"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-dashboard-3-line text-success"></i> 核心KPI仪表盘</h4><div class="grid grid-cols-2 md:grid-cols-4 gap-4" id="kpi-gauges"></div></div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6"><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-bar-chart-box-line text-primary"></i> 可量化成功指标</h4><div class="space-y-3" id="success-metrics-list"></div></div><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-radar-line text-cyan-400"></i> 效果追踪机制</h4><div class="space-y-3" id="tracking-list"></div></div></div>
+            <div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-error-warning-line text-danger"></i> 风险评估与应对策略</h4><div class="overflow-x-auto" id="risk-table-container"></div></div>
+        </div>
+        <div id="impl-guarantee" class="mb-10 scroll-mt-24"><div class="flex items-center gap-3 mb-6"><div class="w-10 h-10 rounded-xl bg-gradient-to-br from-warning to-amber-400 flex items-center justify-center text-white font-bold">4</div><div><h3 class="text-xl font-bold text-white">落地保障措施</h3><p class="text-sm text-gray-400">质量监控 × 验收流程 × 应急预案 × 持续优化</p></div></div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6"><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-shield-check-line text-success"></i> 质量监控标准</h4><div class="space-y-3" id="quality-standards-list"></div></div><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-checkbox-multiple-line text-primary"></i> 验收流程</h4><div class="space-y-2" id="acceptance-flow-list"></div></div></div>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6"><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-alarm-warning-line text-danger"></i> 应急预案与问题解决机制</h4><div class="space-y-3" id="emergency-list"></div></div><div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-loop-right-line text-info"></i> 持续优化迭代计划</h4><div class="space-y-3" id="iteration-list"></div></div></div>
+            <div class="plan-card"><h4 class="text-base font-semibold mb-4 flex items-center gap-2"><i class="ri-chat-check-line text-secondary"></i> 沟通与汇报机制</h4><div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="communication-list"></div></div>
+        </div>
+    `;
+    renderImplSteps(); renderHRList(); renderTechResources(); renderCostControl(); renderBudgetTable();
+    renderSuccessMetrics(); renderTrackingMechanisms(); renderRiskTable(); renderQualityStandards();
+    renderAcceptanceFlow(); renderEmergencyPlans(); renderIterationPlan(); renderCommunicationPlan(); renderKPIGauges();
+}
+
+function renderImplSteps() {
+    const container = document.getElementById('impl-steps-list'); if (!container) return;
+    const steps = getImplementationSteps();
+    container.innerHTML = steps.map((step, idx) => `
+        <div class="impl-step-card"><div class="impl-step-header" data-step="${idx}"><div class="flex items-center gap-4"><div class="impl-step-number" style="background: ${step.color}; box-shadow: 0 4px 16px ${step.color}40;">${step.phase}</div><div class="flex-1"><div class="text-base font-bold text-white">${step.title}</div><div class="text-xs text-gray-400 mt-0.5">${step.timeRange}</div></div></div><div class="flex items-center gap-3"><span class="tag bg-primary/20 text-primary">${step.duration}</span>${step.dependencies.length > 0 ? `<span class="tag bg-warning/20 text-warning text-xs"><i class="ri-link"></i> 依赖: ${step.dependencies.join(', ')}</span>` : '<span class="tag bg-success/20 text-success text-xs">无前置依赖</span>'}<i class="ri-arrow-down-s-line text-gray-400 text-xl impl-toggle-icon transition-transform duration-300"></i></div></div>
+        <div class="impl-step-body"><div class="px-6 pb-6"><div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-2">
+            <div><h5 class="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2"><i class="ri-list-check-2 text-primary"></i> 具体操作流程</h5><div class="space-y-2">${step.operations.map((op, i) => `<div class="flex items-start gap-2 text-sm"><span class="w-5 h-5 min-w-[20px] rounded-full bg-primary/20 text-primary flex items-center justify-center text-xs font-bold mt-0.5">${i + 1}</span><span class="text-gray-300">${op}</span></div>`).join('')}</div></div>
+            <div><h5 class="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2"><i class="ri-focus-3-line text-warning"></i> 关键任务</h5><div class="space-y-2">${step.keyTasks.map(t => `<div class="flex items-start gap-2 text-sm"><i class="ri-star-line text-warning mt-0.5"></i><span class="text-gray-300">${t}</span></div>`).join('')}</div></div>
+            <div><h5 class="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2"><i class="ri-flag-line text-success"></i> 阶段交付标准</h5><div class="space-y-2">${step.deliveryStandards.map(d => `<div class="flex items-start gap-2 text-sm"><i class="ri-checkbox-circle-line text-success mt-0.5"></i><span class="text-gray-300">${d}</span></div>`).join('')}</div><div class="mt-4 p-3 rounded-lg bg-surface/40 border border-primary/10"><div class="text-xs text-gray-400 mb-1">负责人</div><div class="text-sm text-white font-medium">${step.owner}</div></div></div>
+        </div></div></div></div>
+    `).join('');
+    container.querySelectorAll('.impl-step-header').forEach(header => {
+        header.addEventListener('click', () => { const body = header.nextElementSibling; const icon = header.querySelector('.impl-toggle-icon'); body.classList.toggle('open'); icon.style.transform = body.classList.contains('open') ? 'rotate(180deg)' : ''; });
+    });
+}
+
+function renderHRList() { const c = document.getElementById('hr-list'); if (!c) return; c.innerHTML = getHRConfig().map(r => `<div class="p-4 rounded-xl bg-surface/30 border border-primary/10 hover:border-primary/25 transition-all"><div class="flex items-center justify-between mb-2"><div class="flex items-center gap-2"><i class="${r.icon}" style="color: ${r.color}"></i><span class="text-sm font-semibold text-white">${r.role}</span></div><span class="tag bg-primary/20 text-primary">${r.count}人</span></div><div class="text-xs text-gray-400 mb-2">${r.responsibility}</div><div class="flex flex-wrap gap-1">${r.skills.map(s => `<span class="tag bg-surface/60 text-gray-300 border border-primary/10 text-xs">${s}</span>`).join('')}</div></div>`).join(''); }
+
+function renderTechResources() { const c = document.getElementById('tech-resource-list'); if (!c) return; c.innerHTML = getTechResources().map(r => `<div class="flex items-center justify-between p-3 rounded-xl bg-surface/30 hover:bg-surface/50 transition-colors"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-lg flex items-center justify-center" style="background: ${r.color}20;"><i class="${r.icon}" style="color: ${r.color}"></i></div><div><div class="text-sm font-medium text-white">${r.name}</div><div class="text-xs text-gray-500">${r.spec}</div></div></div><span class="tag ${r.tagColor}">${r.category}</span></div>`).join(''); }
+
+function renderCostControl() { const c = document.getElementById('cost-control-list'); if (!c) return; c.innerHTML = getCostControls().map(cc => `<div class="flex items-start gap-3 p-3 rounded-xl bg-surface/30"><div class="w-8 h-8 min-w-[32px] rounded-lg bg-success/10 flex items-center justify-center"><i class="${cc.icon} text-success"></i></div><div><div class="text-sm font-semibold text-white">${cc.title}</div><div class="text-xs text-gray-400 mt-0.5">${cc.desc}</div><div class="text-xs text-success mt-1">预计节省: ${cc.saving}</div></div></div>`).join(''); }
+
+function renderBudgetTable() { const c = document.getElementById('budget-table-container'); if (!c) return; const items = getBudgetItems(); const total = items.reduce((s, i) => s + i.amount, 0); c.innerHTML = `<table class="w-full text-sm"><thead><tr class="border-b border-primary/20"><th class="text-left py-3 px-4 text-gray-400 font-medium">费用类别</th><th class="text-left py-3 px-4 text-gray-400 font-medium">明细项目</th><th class="text-right py-3 px-4 text-gray-400 font-medium">金额（万元）</th><th class="text-right py-3 px-4 text-gray-400 font-medium">占比</th><th class="text-left py-3 px-4 text-gray-400 font-medium">备注</th></tr></thead><tbody>${items.map(i => `<tr class="border-b border-primary/10 hover:bg-primary/5 transition-colors"><td class="py-3 px-4 text-white font-medium">${i.category}</td><td class="py-3 px-4 text-gray-300">${i.detail}</td><td class="py-3 px-4 text-right text-white font-mono">${i.amount.toFixed(1)}</td><td class="py-3 px-4 text-right"><span class="tag ${i.tagColor}">${(i.amount / total * 100).toFixed(1)}%</span></td><td class="py-3 px-4 text-gray-400 text-xs">${i.note}</td></tr>`).join('')}<tr class="border-t-2 border-primary/30"><td class="py-3 px-4 text-white font-bold" colspan="2">合计</td><td class="py-3 px-4 text-right text-primary font-bold font-mono">${total.toFixed(1)}</td><td class="py-3 px-4 text-right"><span class="tag bg-primary/20 text-primary">100%</span></td><td class="py-3 px-4 text-gray-400 text-xs">含10%应急储备金</td></tr></tbody></table>`; }
+
+function renderSuccessMetrics() { const c = document.getElementById('success-metrics-list'); if (!c) return; c.innerHTML = getSuccessMetrics().map(m => `<div class="p-3 rounded-xl bg-surface/30 border border-primary/10"><div class="flex items-center justify-between mb-2"><span class="text-sm font-semibold text-white">${m.name}</span><span class="tag ${m.tagColor}">${m.target}</span></div><div class="progress-bar mb-1"><div class="progress-fill" style="width: ${m.baseline}%; background: ${m.color};"></div></div><div class="flex justify-between text-xs text-gray-500"><span>基线: ${m.baselineText}</span><span>目标: ${m.targetText}</span></div></div>`).join(''); }
+
+function renderTrackingMechanisms() { const c = document.getElementById('tracking-list'); if (!c) return; c.innerHTML = getTrackingMechanisms().map(t => `<div class="flex items-start gap-3 p-3 rounded-xl bg-surface/30"><div class="w-8 h-8 min-w-[32px] rounded-lg flex items-center justify-center" style="background: ${t.color}20;"><i class="${t.icon}" style="color: ${t.color}"></i></div><div><div class="text-sm font-semibold text-white">${t.title}</div><div class="text-xs text-gray-400 mt-0.5">${t.desc}</div><div class="text-xs mt-1" style="color: ${t.color}">频率: ${t.frequency}</div></div></div>`).join(''); }
+
+function renderRiskTable() { const c = document.getElementById('risk-table-container'); if (!c) return; const risks = getRiskAssessment(); c.innerHTML = `<table class="w-full text-sm"><thead><tr class="border-b border-primary/20"><th class="text-left py-3 px-4 text-gray-400 font-medium">风险项</th><th class="text-center py-3 px-4 text-gray-400 font-medium">概率</th><th class="text-center py-3 px-4 text-gray-400 font-medium">影响</th><th class="text-center py-3 px-4 text-gray-400 font-medium">等级</th><th class="text-left py-3 px-4 text-gray-400 font-medium">应对策略</th><th class="text-left py-3 px-4 text-gray-400 font-medium">负责人</th></tr></thead><tbody>${risks.map(r => `<tr class="border-b border-primary/10 hover:bg-primary/5 transition-colors"><td class="py-3 px-4 text-white font-medium">${r.name}</td><td class="text-center py-3 px-4"><span class="tag ${r.probColor}">${r.probability}</span></td><td class="text-center py-3 px-4"><span class="tag ${r.impactColor}">${r.impact}</span></td><td class="text-center py-3 px-4"><span class="tag ${r.levelColor} font-bold">${r.level}</span></td><td class="py-3 px-4 text-gray-300 text-xs">${r.strategy}</td><td class="py-3 px-4 text-gray-300">${r.owner}</td></tr>`).join('')}</tbody></table>`; }
+
+function renderQualityStandards() { const c = document.getElementById('quality-standards-list'); if (!c) return; c.innerHTML = getQualityStandards().map(s => `<div class="p-3 rounded-xl bg-surface/30 transition-all hover:bg-surface/50" style="border-left: 3px solid ${s.color};"><div class="flex items-center gap-2 mb-1"><i class="${s.icon}" style="color: ${s.color}"></i><span class="text-sm font-semibold text-white">${s.title}</span></div><div class="text-xs text-gray-400">${s.standard}</div><div class="flex items-center gap-2 mt-2"><span class="text-xs text-gray-500">验收标准:</span><span class="tag bg-surface/60 text-gray-300 border border-primary/10 text-xs">${s.acceptance}</span></div></div>`).join(''); }
+
+function renderAcceptanceFlow() { const c = document.getElementById('acceptance-flow-list'); if (!c) return; c.innerHTML = getAcceptanceFlow().map((s, i) => `<div class="flex items-start gap-3 p-3 rounded-xl bg-surface/30 hover:bg-surface/50 transition-colors"><div class="w-7 h-7 min-w-[28px] rounded-full flex items-center justify-center text-xs font-bold" style="background: ${s.color}20; color: ${s.color};">${i + 1}</div><div><div class="text-sm font-medium text-white">${s.title}</div><div class="text-xs text-gray-400 mt-0.5">${s.desc}</div><div class="text-xs text-gray-500 mt-1">参与者: ${s.participants}</div></div></div>`).join(''); }
+
+function renderEmergencyPlans() { const c = document.getElementById('emergency-list'); if (!c) return; c.innerHTML = getEmergencyPlans().map(p => `<div class="p-4 rounded-xl bg-surface/30 border border-primary/10 hover:border-danger/20 transition-all"><div class="flex items-center gap-2 mb-2"><span class="w-2 h-2 rounded-full" style="background: ${p.levelColor};"></span><span class="text-sm font-semibold text-white">${p.scenario}</span><span class="tag text-xs ml-auto" style="background: ${p.levelColor}20; color: ${p.levelColor};">${p.level}</span></div><div class="text-xs text-gray-400 mb-2">${p.trigger}</div><div class="space-y-1">${p.actions.map(a => `<div class="flex items-start gap-1.5 text-xs text-gray-300"><i class="ri-arrow-right-s-line text-danger mt-0.5"></i>${a}</div>`).join('')}</div><div class="mt-2 text-xs text-gray-500">响应时间: <span class="text-warning">${p.responseTime}</span> | 负责人: ${p.owner}</div></div>`).join(''); }
+
+function renderIterationPlan() { const c = document.getElementById('iteration-list'); if (!c) return; c.innerHTML = getIterationPlan().map(it => `<div class="p-3 rounded-xl bg-surface/30 border border-primary/10"><div class="flex items-center justify-between mb-2"><div class="flex items-center gap-2"><i class="${it.icon}" style="color: ${it.color}"></i><span class="text-sm font-semibold text-white">${it.phase}</span></div><span class="tag bg-primary/20 text-primary text-xs">${it.timeline}</span></div><div class="space-y-1">${it.items.map(i => `<div class="flex items-start gap-1.5 text-xs text-gray-300"><i class="ri-checkbox-circle-line text-info mt-0.5"></i>${i}</div>`).join('')}</div></div>`).join(''); }
+
+function renderCommunicationPlan() { const c = document.getElementById('communication-list'); if (!c) return; c.innerHTML = getCommunicationPlan().map(p => `<div class="p-4 rounded-xl bg-surface/30 border border-primary/10 hover:border-primary/25 transition-all"><div class="flex items-center gap-2 mb-3"><div class="w-9 h-9 rounded-lg flex items-center justify-center" style="background: ${p.color}20;"><i class="${p.icon}" style="color: ${p.color}"></i></div><div><div class="text-sm font-semibold text-white">${p.title}</div><div class="text-xs text-gray-500">${p.frequency}</div></div></div><div class="space-y-1">${p.items.map(i => `<div class="flex items-start gap-1.5 text-xs text-gray-300"><i class="ri-check-line text-primary mt-0.5"></i>${i}</div>`).join('')}</div><div class="mt-2 text-xs text-gray-500">参与者: ${p.participants}</div></div>`).join(''); }
+
+function renderKPIGauges() { const c = document.getElementById('kpi-gauges'); if (!c) return; c.innerHTML = getKPIs().map(k => `<div class="plan-card text-center p-4"><div class="text-xs text-gray-400 mb-2">${k.name}</div><div class="relative w-20 h-20 mx-auto mb-2"><svg viewBox="0 0 36 36" class="w-full h-full"><path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="rgba(99,102,241,0.15)" stroke-width="3" /><path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="${k.color}" stroke-width="3" stroke-dasharray="${k.value}, 100" stroke-linecap="round" /></svg><div class="absolute inset-0 flex items-center justify-center"><span class="text-lg font-bold text-white">${k.display}</span></div></div><div class="text-xs" style="color: ${k.color};">${k.target}</div></div>`).join(''); }
+
+// ==================== 实施方案数据定义 ====================
+function getImplementationSteps() {
+    return [
+        { phase: 'P1', title: '阶段一：项目启动与基础设施搭建', timeRange: '第1天 - 第7天', duration: '7个工作日', color: '#6366f1', dependencies: [], owner: '项目经理 + DevOps工程师',
+          operations: ['召开项目启动会，明确目标、范围与分工','创建Git仓库，配置GitFlow分支策略','编写Docker Compose开发环境配置','配置CI/CD管道（GitHub Actions）','配置ESLint/Black等代码规范工具','搭建Prometheus + Grafana监控基础','设计PostgreSQL数据库Schema并执行迁移','配置环境变量与密钥管理（Vault/dotenv）'],
+          keyTasks: ['确保所有开发者5分钟内可启动本地环境','CI管道可自动运行lint + 单元测试','监控基础设施可采集基本指标','数据库Schema通过团队评审'],
+          deliveryStandards: ['开发环境一键启动成功率100%','CI/CD管道首次运行通过','代码规范工具零配置错误','数据库迁移脚本可重复执行'] },
+        { phase: 'P2', title: '阶段二：Agent核心开发', timeRange: '第6天 - 第15天', duration: '10个工作日', color: '#8b5cf6', dependencies: ['P1'], owner: 'AI工程师团队（2-3人）',
+          operations: ['设计Agent基类与统一接口规范','实现Planner Agent（需求解析 + 任务拆解）','实现Generator Agent（代码生成 + 文件操作）','实现Code Reviewer Agent（代码审查 + 评分）','实现Security Reviewer Agent（安全扫描）','实现QA Engineer Agent（测试生成 + 验证）','实现Debugger Agent（错误定位 + 修复）','实现Observer Agent（行为监控 + 异常检测）','设计并实现Agent间消息传递协议','为每个Agent编写完整单元测试'],
+          keyTasks: ['每个Agent可独立运行并通过单元测试','Agent间消息传递协议验证通过','单元测试覆盖率达到80%以上','Prompt模板经过至少3轮优化'],
+          deliveryStandards: ['8个Agent全部通过独立单元测试','消息协议文档完整且有示例','API文档自动生成并可访问','代码审查通过率100%'] },
+        { phase: 'P3', title: '阶段三：门控系统实现', timeRange: '第13天 - 第20天', duration: '8个工作日', color: '#3b82f6', dependencies: ['P2'], owner: 'AI工程师 + 后端工程师',
+          operations: ['设计8-Gate状态机引擎架构','实现状态机核心引擎（状态定义 + 转换规则）','实现门控条件评估器（支持多条件AND/OR组合）','实现RBAC权限控制矩阵','实现状态流转日志与审计追踪','实现失败回退机制（自动路由到Debugger）','实现重试计数器（MAX_RETRY=3）与人类升级','实现死循环检测算法（基于状态历史分析）'],
+          keyTasks: ['状态机可正确处理所有正常/异常流转路径','权限矩阵通过安全审查','死循环检测在100ms内响应','审计日志完整记录所有状态变更'],
+          deliveryStandards: ['状态机引擎通过全路径覆盖测试','权限控制无越权漏洞','回退机制在3秒内完成切换','审计日志可追溯任意历史状态'] },
+        { phase: 'P4', title: '阶段四：Hook管道与监控系统', timeRange: '第19天 - 第26天', duration: '8个工作日', color: '#06b6d4', dependencies: ['P2', 'P3'], owner: 'AI工程师 + 后端工程师',
+          operations: ['设计Hook管道框架架构','实现PreToolUse Hook（工具调用前拦截与验证）','实现PostToolUse Hook（调用后结果验证）','实现OnError Hook（错误降级策略）','实现OnTimeout Hook（超时处理策略）','实现Observer Agent全程行为监控','实现Summarizer上下文压缩策略','搭建实时监控仪表盘（Grafana Dashboard）'],
+          keyTasks: ['Hook可正确拦截并处理所有预定义场景','上下文压缩率达到60%以上','监控仪表盘实时展示Agent行为','超时处理在5秒内触发降级'],
+          deliveryStandards: ['Hook管道通过全场景测试','上下文压缩后信息保留率>95%','监控仪表盘延迟<2秒','告警规则覆盖所有异常场景'] },
+        { phase: 'P5', title: '阶段五：集成测试与性能优化', timeRange: '第25天 - 第32天', duration: '8个工作日', color: '#10b981', dependencies: ['P3', 'P4'], owner: 'QA工程师 + 安全工程师 + AI工程师',
+          operations: ['编写端到端集成测试用例（覆盖完整工作流）','执行多场景压力测试（并发/大文件/复杂需求）','执行性能基准测试与瓶颈定位','执行安全渗透测试（权限绕过/注入攻击）','执行上下文溢出边界测试','验证失败恢复与回退路径','分析并优化模型调用成本（Token消耗）','编写运维手册与故障排查指南'],
+          keyTasks: ['所有集成测试通过，无P0/P1级别Bug','安全审计无高危漏洞','性能指标达到预设基准','Token消耗优化至预算范围内'],
+          deliveryStandards: ['集成测试通过率100%','安全渗透测试报告无高危项','P95响应时间<30秒','运维手册覆盖所有常见故障场景'] },
+        { phase: 'P6', title: '阶段六：部署上线与运营保障', timeRange: '第31天 - 第35天', duration: '5个工作日', color: '#f59e0b', dependencies: ['P5'], owner: 'DevOps工程师 + 项目经理',
+          operations: ['配置生产环境基础设施（K8s集群）','配置生产级监控与告警规则','执行灰度发布（10% → 50% → 100%）','配置自动扩缩容策略（HPA）','建立值班与应急响应机制','编写用户使用文档与API文档','进行上线后回归验证与稳定性观察'],
+          keyTasks: ['灰度发布各阶段无异常','监控指标全部达标','应急响应机制演练通过','用户文档完整且可理解'],
+          deliveryStandards: ['生产环境可用性>99.9%','灰度发布零回滚','告警响应时间<5分钟','用户文档通过可用性测试'] }
+    ];
+}
+
+function getHRConfig() {
+    return [
+        { role: 'AI工程师（Agent开发）', count: '2-3', icon: 'ri-brain-line', color: '#8b5cf6', responsibility: '负责Agent核心逻辑开发、Prompt工程、模型调优与Agent间协作机制', skills: ['Python','LLM API','Prompt Engineering','Agent Framework','异步编程'] },
+        { role: '后端工程师（基础设施）', count: '1-2', icon: 'ri-code-s-slash-line', color: '#3b82f6', responsibility: '负责状态机引擎、Hook管道、消息队列、数据库与API开发', skills: ['Python/FastAPI','PostgreSQL','Redis','Docker','微服务架构'] },
+        { role: '安全工程师', count: '1', icon: 'ri-shield-keyhole-line', color: '#ef4444', responsibility: '负责安全架构设计、渗透测试、权限控制审计与安全规范制定', skills: ['安全审计','渗透测试','RBAC','OWASP','密钥管理'] },
+        { role: 'QA工程师', count: '1', icon: 'ri-bug-line', color: '#06b6d4', responsibility: '负责测试策略制定、自动化测试框架搭建、集成测试与性能测试', skills: ['pytest','E2E测试','压力测试','测试自动化','CI/CD'] },
+        { role: 'DevOps工程师', count: '1', icon: 'ri-settings-3-line', color: '#10b981', responsibility: '负责CI/CD管道、容器化部署、监控告警、灰度发布与运维保障', skills: ['K8s','Docker','Prometheus','Grafana','Terraform'] },
+        { role: '项目经理', count: '1', icon: 'ri-user-settings-line', color: '#f59e0b', responsibility: '负责项目规划、进度跟踪、风险管理、跨团队协调与汇报', skills: ['项目管理','敏捷开发','风险管理','沟通协调','技术理解'] }
+    ];
+}
+
+function getTechResources() {
+    return [
+        { name: 'Claude API (Opus)', spec: '推理/判断类任务，约2000次/天调用', icon: 'ri-brain-line', color: '#8b5cf6', category: 'AI模型', tagColor: 'bg-purple-500/20 text-purple-300' },
+        { name: 'Claude API (Sonnet)', spec: '执行/生成类任务，约5000次/天调用', icon: 'ri-robot-2-line', color: '#3b82f6', category: 'AI模型', tagColor: 'bg-blue-500/20 text-blue-300' },
+        { name: '开发服务器', spec: '8核16G × 3台，SSD 500G', icon: 'ri-server-line', color: '#6366f1', category: '硬件', tagColor: 'bg-primary/20 text-primary' },
+        { name: '生产K8s集群', spec: '16核32G × 5节点，自动扩缩容', icon: 'ri-cloud-line', color: '#06b6d4', category: '硬件', tagColor: 'bg-primary/20 text-primary' },
+        { name: 'PostgreSQL', spec: '主从架构，16G内存，1TB存储', icon: 'ri-database-2-line', color: '#10b981', category: '数据库', tagColor: 'bg-success/20 text-success' },
+        { name: 'Redis Cluster', spec: '3节点集群，32G总内存', icon: 'ri-flashlight-line', color: '#ef4444', category: '缓存', tagColor: 'bg-danger/20 text-danger' },
+        { name: 'Prometheus + Grafana', spec: '监控采集 + 可视化仪表盘', icon: 'ri-line-chart-line', color: '#f59e0b', category: '监控', tagColor: 'bg-warning/20 text-warning' },
+        { name: 'GitHub Enterprise', spec: '代码托管 + CI/CD + Code Review', icon: 'ri-git-branch-line', color: '#9ca3af', category: '工具', tagColor: 'bg-gray-500/20 text-gray-300' }
+    ];
+}
+
+function getCostControls() {
+    return [
+        { icon: 'ri-robot-2-line', title: '模型调用分级策略', desc: '推理任务用opus，执行任务用sonnet，降低40%模型成本', saving: '约15万元/年' },
+        { icon: 'ri-file-reduce-line', title: '上下文压缩优化', desc: '通过Summarizer压缩上下文，减少60%的Token消耗', saving: '约10万元/年' },
+        { icon: 'ri-cache-line', title: '结果缓存机制', desc: '对重复查询和审查结果进行缓存，减少30%重复调用', saving: '约8万元/年' },
+        { icon: 'ri-cloud-line', title: '弹性资源调度', desc: '非高峰时段自动缩容，按需扩展计算资源', saving: '约5万元/年' },
+        { icon: 'ri-loop-left-line', title: '失败快速终止', desc: '死循环检测+重试上限，避免无效Token消耗', saving: '约3万元/年' }
+    ];
+}
+
+function getBudgetItems() {
+    return [
+        { category: '人力成本', detail: 'AI工程师×3 + 后端×2 + 安全×1 + QA×1 + DevOps×1 + PM×1（35天）', amount: 52.5, tagColor: 'bg-purple-500/20 text-purple-300', note: '按平均1.5万/人/月计算' },
+        { category: 'AI模型费用', detail: 'Claude Opus + Sonnet API调用费（开发+测试期）', amount: 8.0, tagColor: 'bg-blue-500/20 text-blue-300', note: '含开发调试消耗' },
+        { category: '云服务器', detail: '开发环境3台 + 生产K8s 5节点（2个月）', amount: 6.0, tagColor: 'bg-cyan-500/20 text-cyan-300', note: '含带宽和存储' },
+        { category: '数据库与缓存', detail: 'PostgreSQL主从 + Redis集群（2个月）', amount: 2.5, tagColor: 'bg-green-500/20 text-green-300', note: '云托管服务' },
+        { category: '监控与工具', detail: 'Prometheus/Grafana + GitHub Enterprise + 安全扫描工具', amount: 1.5, tagColor: 'bg-warning/20 text-warning', note: '含License费用' },
+        { category: '测试与安全', detail: '渗透测试工具 + 压力测试平台 + 安全审计', amount: 2.0, tagColor: 'bg-danger/20 text-danger', note: '含第三方审计' },
+        { category: '应急储备金', detail: '总预算10%的风险储备', amount: 7.25, tagColor: 'bg-gray-500/20 text-gray-300', note: '用于应对突发需求' }
+    ];
+}
+
+function getSuccessMetrics() {
+    return [
+        { name: '代码生成准确率', target: '≥85%', baseline: 60, baselineText: '当前60%', targetText: '目标85%', color: '#6366f1', tagColor: 'bg-primary/20 text-primary' },
+        { name: '安全漏洞检出率', target: '≥95%', baseline: 70, baselineText: '当前70%', targetText: '目标95%', color: '#ef4444', tagColor: 'bg-danger/20 text-danger' },
+        { name: '端到端成功率', target: '≥80%', baseline: 40, baselineText: '当前40%', targetText: '目标80%', color: '#10b981', tagColor: 'bg-success/20 text-success' },
+        { name: '平均交付时间', target: '≤30min', baseline: 50, baselineText: '当前60min', targetText: '目标30min', color: '#f59e0b', tagColor: 'bg-warning/20 text-warning' },
+        { name: '人工干预率', target: '≤15%', baseline: 30, baselineText: '当前50%', targetText: '目标15%', color: '#06b6d4', tagColor: 'bg-cyan-500/20 text-cyan-300' },
+        { name: '测试覆盖率', target: '≥80%', baseline: 55, baselineText: '当前55%', targetText: '目标80%', color: '#8b5cf6', tagColor: 'bg-purple-500/20 text-purple-300' },
+        { name: '系统可用性', target: '≥99.9%', baseline: 85, baselineText: '当前99%', targetText: '目标99.9%', color: '#3b82f6', tagColor: 'bg-blue-500/20 text-blue-300' },
+        { name: '用户满意度', target: '≥4.5/5', baseline: 65, baselineText: '当前3.5/5', targetText: '目标4.5/5', color: '#a78bfa', tagColor: 'bg-purple-500/20 text-purple-300' }
+    ];
+}
+
+function getTrackingMechanisms() {
+    return [
+        { icon: 'ri-dashboard-3-line', color: '#6366f1', title: '实时监控仪表盘', desc: 'Grafana仪表盘实时展示Agent运行状态、成功率、延迟、Token消耗等核心指标', frequency: '实时（秒级刷新）' },
+        { icon: 'ri-file-chart-line', color: '#10b981', title: '周度质量报告', desc: '每周自动生成质量报告，包含代码审查通过率、安全扫描结果、测试覆盖率变化趋势', frequency: '每周一上午自动生成' },
+        { icon: 'ri-alarm-warning-line', color: '#ef4444', title: '异常告警系统', desc: '基于Prometheus告警规则，当KPI偏离阈值时自动触发告警通知（企微/邮件/短信）', frequency: '实时触发，5分钟内通知' },
+        { icon: 'ri-git-commit-line', color: '#f59e0b', title: '里程碑检查点', desc: '每个阶段结束时进行里程碑评审，对照交付标准逐项验收，记录偏差与改进措施', frequency: '每阶段结束时（约每周）' },
+        { icon: 'ri-user-voice-line', color: '#8b5cf6', title: '用户反馈收集', desc: '通过内嵌反馈表单和定期用户访谈，收集使用体验和改进建议', frequency: '持续收集，双周汇总分析' },
+        { icon: 'ri-money-cny-circle-line', color: '#06b6d4', title: '成本追踪看板', desc: '实时追踪API调用费用、服务器成本、人力投入，与预算对比分析', frequency: '每日自动更新' }
+    ];
+}
+
+function getRiskAssessment() {
+    return [
+        { name: 'LLM上下文溢出', probability: '高', impact: '高', level: 'P0', strategy: '实施上下文压缩策略，按阶段裁剪传递信息，设置Token上限告警', owner: 'AI工程师', probColor: 'bg-danger/20 text-danger', impactColor: 'bg-danger/20 text-danger', levelColor: 'bg-danger/20 text-danger' },
+        { name: 'Agent死循环', probability: '中', impact: '高', level: 'P0', strategy: '实现死循环检测算法，设置MAX_RETRY=3，超限自动升级人类介入', owner: 'AI工程师', probColor: 'bg-warning/20 text-warning', impactColor: 'bg-danger/20 text-danger', levelColor: 'bg-danger/20 text-danger' },
+        { name: '权限越权泄露', probability: '低', impact: '极高', level: 'P0', strategy: '严格RBAC权限矩阵，审查Agent物理隔离Write权限，定期安全审计', owner: '安全工程师', probColor: 'bg-success/20 text-success', impactColor: 'bg-danger/20 text-danger', levelColor: 'bg-danger/20 text-danger' },
+        { name: '模型幻觉输出', probability: '高', impact: '中', level: 'P1', strategy: '多Agent交叉验证，Code Reviewer + Security Reviewer双重审查门控', owner: 'AI工程师', probColor: 'bg-danger/20 text-danger', impactColor: 'bg-warning/20 text-warning', levelColor: 'bg-warning/20 text-warning' },
+        { name: '性能瓶颈', probability: '中', impact: '中', level: 'P1', strategy: '建立性能基准，实施缓存策略，异步处理非关键路径，弹性扩缩容', owner: '后端工程师', probColor: 'bg-warning/20 text-warning', impactColor: 'bg-warning/20 text-warning', levelColor: 'bg-warning/20 text-warning' },
+        { name: 'API成本超支', probability: '高', impact: '中', level: 'P1', strategy: '模型分级调用，上下文压缩，结果缓存，设置日/月消费上限告警', owner: '项目经理', probColor: 'bg-danger/20 text-danger', impactColor: 'bg-warning/20 text-warning', levelColor: 'bg-warning/20 text-warning' },
+        { name: '需求范围蔓延', probability: '中', impact: '中', level: 'P2', strategy: '严格变更控制流程，需求冻结后变更需经评审委员会批准', owner: '项目经理', probColor: 'bg-warning/20 text-warning', impactColor: 'bg-warning/20 text-warning', levelColor: 'bg-info/20 text-info' },
+        { name: '关键人员离职', probability: '低', impact: '高', level: 'P2', strategy: '知识文档化，代码审查制度，关键模块至少2人熟悉，交叉培训', owner: '项目经理', probColor: 'bg-success/20 text-success', impactColor: 'bg-danger/20 text-danger', levelColor: 'bg-info/20 text-info' }
+    ];
+}
+
+function getQualityStandards() {
+    return [
+        { icon: 'ri-code-s-slash-line', color: '#6366f1', title: '代码质量', standard: '所有代码必须通过ESLint/Black检查，圈复杂度≤10，函数行数≤50', acceptance: 'lint零错误 + 审查通过' },
+        { icon: 'ri-test-tube-line', color: '#10b981', title: '测试覆盖', standard: '单元测试覆盖率≥80%，集成测试覆盖所有核心流程，E2E测试覆盖主路径', acceptance: '覆盖率报告达标' },
+        { icon: 'ri-shield-keyhole-line', color: '#ef4444', title: '安全标准', standard: '无高危/中危漏洞，敏感信息零泄露，权限控制通过渗透测试', acceptance: '安全审计报告无高危项' },
+        { icon: 'ri-speed-line', color: '#f59e0b', title: '性能标准', standard: 'P95响应时间≤30秒，并发处理≥10任务，系统可用性≥99.9%', acceptance: '压力测试报告达标' },
+        { icon: 'ri-file-text-line', color: '#06b6d4', title: '文档标准', standard: 'API文档100%覆盖，运维手册覆盖所有故障场景，用户文档通过可用性测试', acceptance: '文档评审通过' },
+        { icon: 'ri-git-merge-line', color: '#8b5cf6', title: '流程标准', standard: '所有代码变更经过Code Review，所有发布经过灰度验证，所有事故有复盘报告', acceptance: '流程审计通过' }
+    ];
+}
+
+function getAcceptanceFlow() {
+    return [
+        { title: '开发自测', desc: '开发者完成功能后进行自测，确保基本功能正常、单元测试通过', participants: '开发者', color: '#6366f1' },
+        { title: '代码审查', desc: '提交PR后由至少1名同事进行Code Review，检查代码质量和规范', participants: '开发者 + 审查者', color: '#8b5cf6' },
+        { title: '自动化测试', desc: 'CI管道自动运行lint、单元测试、集成测试，全部通过后方可合并', participants: 'CI系统', color: '#3b82f6' },
+        { title: '安全扫描', desc: '自动化安全扫描工具检查代码漏洞、依赖风险、敏感信息泄露', participants: '安全工程师 + 自动化工具', color: '#ef4444' },
+        { title: '功能验收', desc: 'QA工程师按照验收标准逐项验证功能完整性和正确性', participants: 'QA工程师', color: '#06b6d4' },
+        { title: '性能验收', desc: '执行压力测试和性能基准测试，确认各项指标达标', participants: 'QA工程师 + DevOps', color: '#f59e0b' },
+        { title: '产品验收', desc: '项目经理组织产品验收会，对照需求文档逐项确认', participants: '项目经理 + 利益相关方', color: '#10b981' },
+        { title: '上线审批', desc: '所有验收通过后，提交上线审批，获得批准后执行灰度发布', participants: '项目经理 + 技术负责人', color: '#a78bfa' }
+    ];
+}
+
+function getEmergencyPlans() {
+    return [
+        { scenario: 'Agent死循环导致系统卡死', level: 'P0-紧急', levelColor: '#ef4444', trigger: 'Observer检测到同一Agent在同一任务上重试超过3次', actions: ['立即终止当前Agent执行链','自动保存当前上下文快照','触发人类升级通知（企微+短信）','切换到降级模式（人工接管）'], responseTime: '≤5分钟', owner: '值班AI工程师' },
+        { scenario: 'LLM API服务不可用', level: 'P0-紧急', levelColor: '#ef4444', trigger: 'API调用连续失败3次或响应超时>60秒', actions: ['自动切换到备用模型（如GPT-4）','暂停新任务接入，保护进行中任务','通知运维团队排查API状态','启动本地缓存模式处理简单请求'], responseTime: '≤3分钟', owner: '值班DevOps工程师' },
+        { scenario: '安全漏洞被利用', level: 'P0-紧急', levelColor: '#ef4444', trigger: '安全监控检测到异常权限访问或数据泄露', actions: ['立即隔离受影响的Agent和服务','冻结所有写操作权限','启动安全事件响应流程','通知安全团队进行取证分析'], responseTime: '≤2分钟', owner: '安全工程师' },
+        { scenario: '生产环境性能严重下降', level: 'P1-高', levelColor: '#f59e0b', trigger: 'P95响应时间超过60秒或错误率>5%', actions: ['自动触发HPA扩容','启用请求限流和降级策略','排查性能瓶颈（数据库/缓存/网络）','必要时回滚到上一稳定版本'], responseTime: '≤10分钟', owner: '值班DevOps工程师' },
+        { scenario: 'Token消耗异常飙升', level: 'P1-高', levelColor: '#f59e0b', trigger: '日消耗超过预算150%或单任务消耗超过阈值', actions: ['自动暂停非关键任务','分析异常消耗来源','启用更激进的上下文压缩策略','调整模型分级策略降低成本'], responseTime: '≤15分钟', owner: '项目经理' }
+    ];
+}
+
+function getIterationPlan() {
+    return [
+        { phase: '短期优化（上线后1-2周）', timeline: 'D36-D49', icon: 'ri-flashlight-line', color: '#ef4444', items: ['收集首批用户反馈并快速修复Bug','优化Prompt模板提升生成质量','调整告警阈值减少误报','完善监控仪表盘指标'] },
+        { phase: '中期增强（上线后1-2月）', timeline: 'D50-D90', icon: 'ri-rocket-2-line', color: '#f59e0b', items: ['引入更多编程语言支持','增加Agent协作模式（并行审查）','优化上下文压缩算法','建立A/B测试框架对比Prompt效果','开发自定义规则引擎'] },
+        { phase: '长期演进（上线后3-6月）', timeline: 'D91-D180', icon: 'ri-seedling-line', color: '#10b981', items: ['引入Fine-tuning模型替代通用模型','构建知识库实现经验积累','开发可视化工作流编辑器','支持多项目并行处理','建立Agent能力评估与自动升级机制'] },
+        { phase: '战略规划（6月以后）', timeline: 'D180+', icon: 'ri-compass-3-line', color: '#6366f1', items: ['探索自主学习与自我优化能力','构建Agent市场（可插拔Agent生态）','支持跨团队/跨组织协作','研究多模态输入（设计稿→代码）','建立行业最佳实践标准'] }
+    ];
+}
+
+function getCommunicationPlan() {
+    return [
+        { icon: 'ri-calendar-check-line', color: '#6366f1', title: '每日站会', frequency: '每日 10:00，15分钟', items: ['昨日完成事项','今日计划事项','遇到的阻塞问题','需要的支持与协调'], participants: '全体开发团队' },
+        { icon: 'ri-file-chart-line', color: '#10b981', title: '周度评审会', frequency: '每周五 14:00，1小时', items: ['本周进度与里程碑达成情况','质量指标与KPI回顾','风险更新与应对措施','下周计划与资源调整'], participants: '项目经理 + 技术负责人 + 利益相关方' },
+        { icon: 'ri-flag-line', color: '#f59e0b', title: '阶段复盘会', frequency: '每阶段结束时，2小时', items: ['阶段目标达成度评估','做得好的经验总结','需要改进的问题分析','下阶段改进行动计划'], participants: '全体团队成员' }
+    ];
+}
+
+function getKPIs() {
+    return [
+        { name: '代码生成准确率', value: 85, display: '85%', target: '目标 ≥85%', color: '#6366f1' },
+        { name: '安全漏洞检出率', value: 95, display: '95%', target: '目标 ≥95%', color: '#ef4444' },
+        { name: '端到端成功率', value: 80, display: '80%', target: '目标 ≥80%', color: '#10b981' },
+        { name: '平均交付时间', value: 75, display: '30m', target: '目标 ≤30min', color: '#f59e0b' },
+        { name: '人工干预率', value: 85, display: '15%', target: '目标 ≤15%', color: '#06b6d4' },
+        { name: '测试覆盖率', value: 80, display: '80%', target: '目标 ≥80%', color: '#8b5cf6' },
+        { name: '系统可用性', value: 99, display: '99.9%', target: '目标 ≥99.9%', color: '#3b82f6' },
+        { name: '用户满意度', value: 90, display: '4.5', target: '目标 ≥4.5/5', color: '#a78bfa' }
+    ];
+}
+
+// ==================== charts.js 内联 ====================
+function initOverviewCharts() { initProgressRadar(); initGanttChart(); initRiskMatrix(); }
+
+function initProgressRadar() {
+    const el = document.getElementById('radar-chart'); if (!el) return;
+    const chart = echarts.init(el, null, { renderer: 'canvas' });
+    chart.setOption({
+        backgroundColor: 'transparent',
+        tooltip: { trigger: 'item', backgroundColor: '#1e1b4b', borderColor: '#6366f1', textStyle: { color: '#e5e7eb' } },
+        radar: {
+            indicator: [{ name: '需求分析', max: 100 },{ name: '架构设计', max: 100 },{ name: '代码生成', max: 100 },{ name: '安全审查', max: 100 },{ name: '质量保证', max: 100 },{ name: '部署运维', max: 100 }],
+            shape: 'polygon', splitNumber: 4, axisName: { color: '#9ca3af', fontSize: 11 },
+            splitLine: { lineStyle: { color: 'rgba(99,102,241,0.15)' } }, splitArea: { areaStyle: { color: ['rgba(99,102,241,0.02)', 'rgba(99,102,241,0.05)'] } }, axisLine: { lineStyle: { color: 'rgba(99,102,241,0.2)' } }
+        },
+        series: [{ type: 'radar', data: [
+            { value: [90, 85, 75, 80, 70, 60], name: '当前进度', areaStyle: { color: 'rgba(99,102,241,0.15)' }, lineStyle: { color: '#6366f1', width: 2 }, itemStyle: { color: '#6366f1' } },
+            { value: [100, 100, 100, 100, 100, 100], name: '目标', lineStyle: { color: 'rgba(139,92,246,0.3)', type: 'dashed', width: 1 }, itemStyle: { color: 'transparent' }, areaStyle: { color: 'transparent' } }
+        ]}]
+    });
+    window.addEventListener('resize', () => chart.resize());
+}
+
+function initGanttChart() {
+    const el = document.getElementById('gantt-chart'); if (!el) return;
+    const chart = echarts.init(el, null, { renderer: 'canvas' });
+    const phases = ['阶段一: 基础设施','阶段二: Agent核心','阶段三: 门控系统','阶段四: Hook管道','阶段五: 集成测试','阶段六: 部署上线'];
+    const startDays = [0, 5, 12, 18, 24, 30]; const durations = [7, 10, 8, 8, 8, 5];
+    const colors = ['#6366f1', '#8b5cf6', '#3b82f6', '#06b6d4', '#10b981', '#f59e0b'];
+    chart.setOption({
+        backgroundColor: 'transparent',
+        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, backgroundColor: '#1e1b4b', borderColor: '#6366f1', textStyle: { color: '#e5e7eb' },
+            formatter: (params) => { const p = params[1] || params[0]; const idx = p.dataIndex; return `<b>${phases[idx]}</b><br/>开始: 第${startDays[idx] + 1}天<br/>持续: ${durations[idx]}天`; } },
+        grid: { left: '22%', right: '8%', top: '8%', bottom: '12%' },
+        xAxis: { type: 'value', name: '天数', nameTextStyle: { color: '#9ca3af' }, axisLabel: { color: '#9ca3af', formatter: '第{value}天' }, axisLine: { lineStyle: { color: 'rgba(99,102,241,0.2)' } }, splitLine: { lineStyle: { color: 'rgba(99,102,241,0.08)' } } },
+        yAxis: { type: 'category', data: phases.slice().reverse(), axisLabel: { color: '#d1d5db', fontSize: 11 }, axisLine: { lineStyle: { color: 'rgba(99,102,241,0.2)' } }, axisTick: { show: false } },
+        series: [
+            { name: '起始', type: 'bar', stack: 'total', barWidth: 20, itemStyle: { color: 'transparent' }, data: startDays.slice().reverse() },
+            { name: '持续', type: 'bar', stack: 'total', barWidth: 20, itemStyle: { borderRadius: [0, 4, 4, 0], color: (params) => colors[5 - params.dataIndex] }, data: durations.slice().reverse(), label: { show: true, position: 'inside', color: '#fff', fontSize: 11, formatter: (p) => `${p.value}天` } }
+        ]
+    });
+    window.addEventListener('resize', () => chart.resize());
+}
+
+function initRiskMatrix() {
+    const el = document.getElementById('risk-chart'); if (!el) return;
+    const chart = echarts.init(el, null, { renderer: 'canvas' });
+    const risks = [{ name: '上下文溢出', x: 4, y: 4, size: 30, color: '#ef4444' },{ name: 'Agent死循环', x: 3, y: 5, size: 28, color: '#ef4444' },{ name: '权限泄露', x: 2, y: 5, size: 25, color: '#f59e0b' },{ name: '模型幻觉', x: 4, y: 3, size: 26, color: '#f59e0b' },{ name: '性能瓶颈', x: 3, y: 2, size: 20, color: '#3b82f6' },{ name: '成本超支', x: 5, y: 2, size: 22, color: '#3b82f6' },{ name: '集成冲突', x: 2, y: 3, size: 18, color: '#10b981' },{ name: '需求漂移', x: 3, y: 3, size: 24, color: '#f59e0b' }];
+    chart.setOption({
+        backgroundColor: 'transparent',
+        tooltip: { backgroundColor: '#1e1b4b', borderColor: '#6366f1', textStyle: { color: '#e5e7eb' }, formatter: (p) => `<b>${p.data[3]}</b><br/>发生概率: ${p.data[0]}/5<br/>影响程度: ${p.data[1]}/5` },
+        grid: { left: '12%', right: '8%', top: '8%', bottom: '15%' },
+        xAxis: { name: '发生概率 →', nameTextStyle: { color: '#9ca3af' }, min: 0, max: 6, axisLabel: { color: '#9ca3af' }, axisLine: { lineStyle: { color: 'rgba(99,102,241,0.2)' } }, splitLine: { lineStyle: { color: 'rgba(99,102,241,0.08)' } } },
+        yAxis: { name: '影响程度 →', nameTextStyle: { color: '#9ca3af' }, min: 0, max: 6, axisLabel: { color: '#9ca3af' }, axisLine: { lineStyle: { color: 'rgba(99,102,241,0.2)' } }, splitLine: { lineStyle: { color: 'rgba(99,102,241,0.08)' } } },
+        series: [{ type: 'scatter', symbolSize: (val) => val[2], data: risks.map(r => [r.x, r.y, r.size, r.name]), itemStyle: { color: (p) => risks[p.dataIndex].color, shadowBlur: 10, shadowColor: 'rgba(0,0,0,0.3)' }, label: { show: true, formatter: (p) => p.data[3], position: 'top', color: '#d1d5db', fontSize: 10 } }]
+    });
+    window.addEventListener('resize', () => chart.resize());
+}
+
+function initAgentFlowChart() {
+    const el = document.getElementById('agent-flow-chart'); if (!el) return;
+    const chart = echarts.init(el, null, { renderer: 'canvas' });
+    chart.setOption({
+        backgroundColor: 'transparent', tooltip: { show: false },
+        series: [{ type: 'graph', layout: 'none', roam: true,
+            label: { show: true, color: '#fff', fontSize: 12, fontWeight: 'bold' },
+            edgeLabel: { show: true, fontSize: 10, color: '#9ca3af', formatter: (p) => p.data.label || '' },
+            lineStyle: { color: '#6366f1', width: 2, curveness: 0.2, opacity: 0.6 },
+            emphasis: { focus: 'adjacency', lineStyle: { width: 3 } },
+            data: [
+                { name: '用户需求', x: 50, y: 50, symbolSize: 50, itemStyle: { color: '#3b82f6' } },
+                { name: 'Planner', x: 200, y: 50, symbolSize: 60, itemStyle: { color: '#6366f1' } },
+                { name: 'Generator', x: 380, y: 50, symbolSize: 60, itemStyle: { color: '#8b5cf6' } },
+                { name: 'Code\nReviewer', x: 530, y: -30, symbolSize: 55, itemStyle: { color: '#10b981' } },
+                { name: 'Security\nReviewer', x: 530, y: 130, symbolSize: 55, itemStyle: { color: '#ef4444' } },
+                { name: 'Gate', x: 660, y: 50, symbolSize: 45, symbol: 'diamond', itemStyle: { color: '#f59e0b' } },
+                { name: 'QA\nEngineer', x: 800, y: 50, symbolSize: 55, itemStyle: { color: '#06b6d4' } },
+                { name: 'Debugger', x: 660, y: 180, symbolSize: 55, itemStyle: { color: '#fbbf24' } },
+                { name: '✅ 交付', x: 950, y: 50, symbolSize: 50, itemStyle: { color: '#10b981' } },
+                { name: '👤 人类', x: 800, y: 180, symbolSize: 45, itemStyle: { color: '#ef4444' } }
+            ],
+            edges: [
+                { source: '用户需求', target: 'Planner', label: '输入' },
+                { source: 'Planner', target: 'Generator', label: '任务卡' },
+                { source: 'Generator', target: 'Code\nReviewer', label: '代码' },
+                { source: 'Generator', target: 'Security\nReviewer', label: '代码' },
+                { source: 'Code\nReviewer', target: 'Gate', label: 'VERDICT' },
+                { source: 'Security\nReviewer', target: 'Gate', label: 'VERDICT' },
+                { source: 'Gate', target: 'QA\nEngineer', label: 'ALL PASS' },
+                { source: 'Gate', target: 'Debugger', label: 'ANY FAIL', lineStyle: { type: 'dashed' } },
+                { source: 'QA\nEngineer', target: '✅ 交付', label: 'PASS' },
+                { source: 'QA\nEngineer', target: 'Debugger', label: 'FAIL', lineStyle: { type: 'dashed' } },
+                { source: 'Debugger', target: 'Code\nReviewer', label: '修复', lineStyle: { type: 'dashed', curveness: 0.4 } },
+                { source: 'Debugger', target: 'Security\nReviewer', label: '修复', lineStyle: { type: 'dashed', curveness: 0.4 } },
+                { source: 'Debugger', target: '👤 人类', label: '重试>3', lineStyle: { color: '#ef4444', type: 'dashed' } }
+            ]
+        }]
+    });
+    window.addEventListener('resize', () => chart.resize());
+}
+
+function initImplementationCharts() { initDependencyChart(); initBudgetChart(); }
+
+function initDependencyChart() {
+    const el = document.getElementById('dependency-chart'); if (!el) return;
+    const chart = echarts.init(el, null, { renderer: 'canvas' });
+    chart.setOption({
+        backgroundColor: 'transparent', tooltip: { show: false },
+        series: [{ type: 'graph', layout: 'none', roam: true,
+            label: { show: true, color: '#fff', fontSize: 11, fontWeight: 'bold' }, edgeLabel: { show: false },
+            lineStyle: { color: '#6366f1', width: 2, curveness: 0.15, opacity: 0.6 }, edgeSymbol: ['none', 'arrow'], edgeSymbolSize: [0, 10],
+            emphasis: { focus: 'adjacency', lineStyle: { width: 3 } },
+            data: [
+                { name: 'P1\n基础设施', x: 80, y: 80, symbolSize: 55, itemStyle: { color: '#6366f1' } },
+                { name: 'P2\nAgent核心', x: 260, y: 80, symbolSize: 60, itemStyle: { color: '#8b5cf6' } },
+                { name: 'P3\n门控系统', x: 440, y: 30, symbolSize: 55, itemStyle: { color: '#3b82f6' } },
+                { name: 'P4\nHook管道', x: 440, y: 130, symbolSize: 55, itemStyle: { color: '#06b6d4' } },
+                { name: 'P5\n集成测试', x: 620, y: 80, symbolSize: 55, itemStyle: { color: '#10b981' } },
+                { name: 'P6\n部署上线', x: 800, y: 80, symbolSize: 55, itemStyle: { color: '#f59e0b' } },
+                { name: '关键路径', x: 440, y: 200, symbolSize: 0, label: { show: true, color: '#ef4444', fontSize: 12, fontWeight: 'bold', formatter: '⚡ 关键路径: P1 → P2 → P3/P4 → P5 → P6' } }
+            ],
+            edges: [
+                { source: 'P1\n基础设施', target: 'P2\nAgent核心' },{ source: 'P2\nAgent核心', target: 'P3\n门控系统' },
+                { source: 'P2\nAgent核心', target: 'P4\nHook管道' },{ source: 'P3\n门控系统', target: 'P5\n集成测试' },
+                { source: 'P4\nHook管道', target: 'P5\n集成测试' },{ source: 'P5\n集成测试', target: 'P6\n部署上线' }
+            ]
+        }]
+    });
+    window.addEventListener('resize', () => chart.resize());
+}
+
+function initBudgetChart() {
+    const el = document.getElementById('budget-chart'); if (!el) return;
+    const chart = echarts.init(el, null, { renderer: 'canvas' });
+    chart.setOption({
+        backgroundColor: 'transparent',
+        tooltip: { trigger: 'item', backgroundColor: '#1e1b4b', borderColor: '#6366f1', textStyle: { color: '#e5e7eb' }, formatter: '{b}: {c}万元 ({d}%)' },
+        legend: { orient: 'vertical', right: '5%', top: 'center', textStyle: { color: '#9ca3af', fontSize: 11 }, itemWidth: 12, itemHeight: 12, itemGap: 10 },
+        series: [{ type: 'pie', radius: ['40%', '70%'], center: ['35%', '50%'], avoidLabelOverlap: true,
+            itemStyle: { borderRadius: 6, borderColor: '#0f0a2e', borderWidth: 2 }, label: { show: false },
+            emphasis: { label: { show: true, fontSize: 13, fontWeight: 'bold', color: '#fff' }, itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0,0,0,0.5)' } },
+            data: [
+                { value: 52.5, name: '人力成本', itemStyle: { color: '#8b5cf6' } },{ value: 8.0, name: 'AI模型费用', itemStyle: { color: '#3b82f6' } },
+                { value: 6.0, name: '云服务器', itemStyle: { color: '#06b6d4' } },{ value: 2.5, name: '数据库与缓存', itemStyle: { color: '#10b981' } },
+                { value: 1.5, name: '监控与工具', itemStyle: { color: '#f59e0b' } },{ value: 2.0, name: '测试与安全', itemStyle: { color: '#ef4444' } },
+                { value: 7.25, name: '应急储备金', itemStyle: { color: '#6b7280' } }
+            ]
+        }]
+    });
+    window.addEventListener('resize', () => chart.resize());
+}
+
+// ==================== main.js 内联 ====================
+document.addEventListener('DOMContentLoaded', () => {
+    initTabs(); initClock(); renderAllSections();
+});
+
+function initTabs() {
+    const tabs = document.querySelectorAll('.nav-tab');
+    tabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+            const target = tab.dataset.tab;
+            tabs.forEach(t => t.classList.remove('active'));
+            tab.classList.add('active');
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            const section = document.getElementById(`tab-${target}`);
+            if (section) {
+                section.classList.add('active');
+                setTimeout(() => {
+                    if (target === 'overview') initOverviewCharts();
+                    if (target === 'agents') initAgentFlowChart();
+                    if (target === 'implementation') initImplementationCharts();
+                }, 100);
+            }
+        });
+    });
+}
+
+function initClock() {
+    const el = document.getElementById('current-time'); if (!el) return;
+    const update = () => {
+        const now = new Date();
+        el.textContent = now.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    };
+    update(); setInterval(update, 1000);
+}
+
+function renderAllSections() {
+    const overviewEl = document.getElementById('overview-section');
+    const phasesEl = document.getElementById('phases-section');
+    const agentsEl = document.getElementById('agents-section');
+    const checklistEl = document.getElementById('checklist-section');
+    const timelineEl = document.getElementById('timeline-section');
+    const implEl = document.getElementById('implementation-section');
+    if (overviewEl) renderOverview(overviewEl);
+    if (phasesEl) renderPhases(phasesEl);
+    if (agentsEl) renderAgents(agentsEl);
+    if (checklistEl) renderChecklist(checklistEl);
+    if (timelineEl) renderTimeline(timelineEl);
+    if (implEl) renderImplementation(implEl);
+    setTimeout(() => initOverviewCharts(), 200);
+}
+</script>
+</body>
+</html>
