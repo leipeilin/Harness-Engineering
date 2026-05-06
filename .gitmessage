@@ -1,0 +1,52 @@
+# Git 提交消息规范模板
+# 使用: git commit -t .gitmessage
+
+# 提交消息格式规范:
+# <type>(<scope>): <subject>
+# 
+# <body>
+# 
+# <footer>
+
+# 类型(type):
+# feat:     新功能
+# fix:      修复bug
+# docs:     文档更新
+# style:    代码格式调整（不影响代码逻辑）
+# refactor: 重构代码
+# test:     测试相关
+# chore:    构建过程或辅助工具变动
+# perf:     性能优化
+
+# 范围(scope):
+# cli:      CLI命令相关
+# agent:    Agent相关
+# gate:     Gate相关
+# tracing:  追踪功能
+# mermaid:  Mermaid图生成
+# config:   配置管理
+# test:     测试相关
+# docs:     文档相关
+
+# 示例:
+# feat(cli): 新增task report命令的观测性功能
+# fix(tracing): 修复OpenTelemetry连接超时问题
+# docs(observability): 更新观测性功能文档
+
+# 请根据实际修改内容选择合适的类型和范围
+
+# 提交消息主体:
+# - 使用祈使句，现在时态
+# - 第一行不超过50字符
+# - 主体部分详细说明修改内容和原因
+# - 每行不超过72字符
+
+# 示例完整提交消息:
+# feat(observability): 集成OpenTelemetry追踪功能
+# 
+# - 新增TracerManager类管理追踪器生命周期
+# - 实现trace_span装饰器简化函数追踪
+# - 添加任务事件和Gate执行记录功能
+# - 支持LLM调用成本追踪和分析
+# 
+# Related: #123
