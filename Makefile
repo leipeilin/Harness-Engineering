@@ -15,11 +15,12 @@
 PYTHON ?= python3
 SAMPLE_SPEC := docs/samples/spec-sample-taskflow.md
 
-.PHONY: install sync check validate lint-contracts bootstrap e2e ci demo-stub demo-real help
+.PHONY: install install-web sync check validate lint-contracts bootstrap e2e ci demo-stub demo-real web web-test help
 
 help:
 	@echo "Targets:"
 	@echo "  install         安装 pyproject.toml 的 [project] + [dev] 依赖"
+	@echo "  install-web     安装 Web 服务依赖（fastapi + uvicorn + playwright）"
 	@echo "  sync            从 SSOT 回灌错误码表与前端 i18n（会写文件）"
 	@echo "  check           --check 模式，检测 SSOT 与衍生物漂移（CI 用）"
 	@echo "  validate        校验样例 SPEC 的 contract: 块与错误码引用"
@@ -29,9 +30,15 @@ help:
 	@echo "  ci              PR 流水线推荐入口"
 	@echo "  demo-stub       Stub 模式端到端 demo（离线 / 无 Key）"
 	@echo "  demo-real       真 LLM 模式端到端 demo（需 .env.local 中 DEEPSEEK_API_KEY）"
+	@echo "  web             启动 Web UI 服务（http://localhost:8080）"
+	@echo "  web-test        运行 Playwright 浏览器端到端测试"
 
 install:
 	$(PYTHON) -m pip install -e '.[dev]'
+
+install-web:
+	$(PYTHON) -m pip install -e '.[web,web-test]'
+	$(PYTHON) -m playwright install chromium
 
 sync:
 	$(PYTHON) scripts/sync_error_table.py
@@ -61,3 +68,9 @@ demo-stub: bootstrap
 
 demo-real: bootstrap
 	bash scripts/demo_run.sh --mode=real $(REQ)
+
+web: bootstrap
+	$(PYTHON) web/server.py
+
+web-test:
+	$(PYTHON) -m pytest web/tests/ -v --tb=short

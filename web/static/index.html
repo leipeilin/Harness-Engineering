@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Harness Engineering</title>
+  <style>
+    /* ── Reset & Variables ── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0d0f14;
+      --bg2: #13161e;
+      --bg3: #1a1e2a;
+      --border: #252a38;
+      --border2: #2e3448;
+      --accent: #6366f1;
+      --accent2: #818cf8;
+      --accent-glow: rgba(99,102,241,0.15);
+      --green: #22c55e;
+      --red: #ef4444;
+      --yellow: #f59e0b;
+      --blue: #3b82f6;
+      --purple: #a855f7;
+      --text: #e2e8f0;
+      --text2: #94a3b8;
+      --text3: #64748b;
+      --radius: 10px;
+      --radius-sm: 6px;
+      --shadow: 0 4px 24px rgba(0,0,0,0.4);
+      --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+    }
+
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.6; }
+
+    /* ── Layout ── */
+    .app { display: grid; grid-template-rows: 56px 1fr; height: 100vh; overflow: hidden; }
+    .main { display: grid; grid-template-columns: 300px 1fr; overflow: hidden; }
+    .sidebar { background: var(--bg2); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+    .content { overflow-y: auto; background: var(--bg); }
+
+    /* ── Header ── */
+    header {
+      background: var(--bg2);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 24px;
+      gap: 16px;
+    }
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.3px;
+    }
+    .logo-icon {
+      width: 28px; height: 28px;
+      background: linear-gradient(135deg, var(--accent), var(--purple));
+      border-radius: 7px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px;
+    }
+    .header-stats {
+      margin-left: auto;
+      display: flex;
+      gap: 20px;
+    }
+    .stat-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text2);
+    }
+    .stat-dot { width: 6px; height: 6px; border-radius: 50%; }
+    .stat-dot.green { background: var(--green); }
+    .stat-dot.red { background: var(--red); }
+    .stat-dot.blue { background: var(--blue); }
+
+    /* ── Sidebar ── */
+    .sidebar-header {
+      padding: 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sidebar-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text3); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: none;
+      cursor: pointer;
+      font-size: 13px;
+      font-family: var(--font);
+      font-weight: 500;
+      transition: all 0.15s;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent2); }
+    .btn-ghost { background: transparent; color: var(--text2); border: 1px solid var(--border2); }
+    .btn-ghost:hover { background: var(--bg3); color: var(--text); }
+    .btn-sm { padding: 4px 8px; font-size: 12px; }
+    .btn-danger { background: rgba(239,68,68,0.15); color: var(--red); border: 1px solid rgba(239,68,68,0.3); }
+    .btn-danger:hover { background: rgba(239,68,68,0.25); }
+
+    .task-list { flex: 1; overflow-y: auto; padding: 8px; }
+    .task-item {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      margin-bottom: 2px;
+      border: 1px solid transparent;
+      transition: all 0.15s;
+    }
+    .task-item:hover { background: var(--bg3); border-color: var(--border); }
+    .task-item.active { background: var(--accent-glow); border-color: var(--accent); }
+    .task-item-title { font-size: 13px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .task-item-meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+    .task-item-id { font-size: 10px; color: var(--text3); font-family: var(--mono); }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .badge-done { background: rgba(34,197,94,0.15); color: var(--green); }
+    .badge-failed { background: rgba(239,68,68,0.15); color: var(--red); }
+    .badge-running { background: rgba(59,130,246,0.15); color: var(--blue); }
+    .badge-stale { background: rgba(100,116,139,0.15); color: var(--text3); }
+
+    /* ── Submit Panel ── */
+    .submit-panel {
+      padding: 16px;
+      border-top: 1px solid var(--border);
+    }
+    .submit-panel textarea {
+      width: 100%;
+      background: var(--bg3);
+      border: 1px solid var(--border2);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 13px;
+      padding: 10px;
+      resize: none;
+      outline: none;
+      transition: border-color 0.15s;
+      line-height: 1.5;
+    }
+    .submit-panel textarea:focus { border-color: var(--accent); }
+    .submit-panel textarea::placeholder { color: var(--text3); }
+    .submit-actions { display: flex; gap: 8px; margin-top: 8px; }
+
+    /* ── Content Area ── */
+    .content-inner { padding: 24px; max-width: 960px; }
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: calc(100vh - 56px);
+      gap: 12px;
+      color: var(--text3);
+    }
+    .empty-icon { font-size: 48px; opacity: 0.3; }
+    .empty-title { font-size: 18px; font-weight: 600; color: var(--text2); }
+    .empty-desc { font-size: 13px; text-align: center; max-width: 300px; }
+
+    /* ── Task Detail ── */
+    .task-header {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .task-title-block { flex: 1; }
+    .task-title { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; margin-bottom: 6px; }
+    .task-id-display { font-family: var(--mono); font-size: 11px; color: var(--text3); }
+    .task-actions { display: flex; gap: 8px; }
+
+    /* ── Tabs ── */
+    .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
+    .tab {
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text3);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      transition: all 0.15s;
+    }
+    .tab:hover { color: var(--text2); }
+    .tab.active { color: var(--accent2); border-bottom-color: var(--accent); }
+
+    /* ── Cards ── */
+    .card {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .card-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text3); margin-bottom: 12px; }
+
+    /* ── Stats Grid ── */
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
+    .stat-card {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+    .stat-label { font-size: 11px; color: var(--text3); margin-bottom: 4px; }
+    .stat-value { font-size: 22px; font-weight: 700; letter-spacing: -0.5px; }
+    .stat-value.green { color: var(--green); }
+    .stat-value.red { color: var(--red); }
+    .stat-value.blue { color: var(--blue); }
+    .stat-value.purple { color: var(--purple); }
+
+    /* ── Gate Progress ── */
+    .gate-progress { margin-bottom: 20px; }
+    .gate-track {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      overflow-x: auto;
+      padding: 4px 0;
+    }
+    .gate-node {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      min-width: 80px;
+    }
+    .gate-circle {
+      width: 32px; height: 32px;
+      border-radius: 50%;
+      border: 2px solid var(--border2);
+      background: var(--bg3);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text3);
+      transition: all 0.3s;
+      position: relative;
+      z-index: 1;
+    }
+    .gate-circle.done { background: var(--green); border-color: var(--green); color: #fff; }
+    .gate-circle.active { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 0 12px var(--accent-glow); }
+    .gate-circle.failed { background: var(--red); border-color: var(--red); color: #fff; }
+    .gate-label { font-size: 9px; color: var(--text3); text-align: center; white-space: nowrap; }
+    .gate-connector {
+      flex: 1;
+      height: 2px;
+      background: var(--border2);
+      min-width: 20px;
+      margin-top: -20px;
+    }
+    .gate-connector.done { background: var(--green); }
+
+    /* ── Event Timeline ── */
+    .event-list { display: flex; flex-direction: column; gap: 2px; }
+    .event-row {
+      display: grid;
+      grid-template-columns: 40px 140px 120px 100px 1fr;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      align-items: center;
+      transition: background 0.1s;
+    }
+    .event-row:hover { background: var(--bg3); }
+    .event-seq { color: var(--text3); font-family: var(--mono); text-align: right; }
+    .event-kind {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--bg3);
+      color: var(--accent2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .event-kind.task_final { color: var(--green); }
+    .event-kind.violation { color: var(--red); }
+    .event-kind.rewind { color: var(--yellow); }
+    .event-kind.budget_warning { color: var(--yellow); }
+    .event-gate { color: var(--text2); font-size: 11px; }
+    .event-agent { color: var(--purple); font-size: 11px; }
+    .event-time { color: var(--text3); font-size: 10px; font-family: var(--mono); }
+
+    /* ── LLM Calls Table ── */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { text-align: left; padding: 8px 10px; color: var(--text3); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6px; border-bottom: 1px solid var(--border); }
+    td { padding: 7px 10px; border-bottom: 1px solid var(--border); color: var(--text2); }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--bg3); }
+    .mono { font-family: var(--mono); }
+    .text-right { text-align: right; }
+    .cache-hit { color: var(--green); }
+    .cache-miss { color: var(--text3); }
+
+    /* ── Artifact List ── */
+    .artifact-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background 0.1s;
+    }
+    .artifact-item:hover { background: var(--bg3); }
+    .artifact-icon { font-size: 18px; }
+    .artifact-info { flex: 1; min-width: 0; }
+    .artifact-path { font-family: var(--mono); font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .artifact-meta { font-size: 11px; color: var(--text3); margin-top: 2px; }
+    .artifact-owner { font-size: 11px; color: var(--purple); }
+
+    /* ── Code Viewer ── */
+    .code-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      backdrop-filter: blur(4px);
+    }
+    .code-modal.hidden { display: none; }
+    .code-box {
+      background: var(--bg2);
+      border: 1px solid var(--border2);
+      border-radius: var(--radius);
+      width: 80vw;
+      max-height: 80vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow);
+    }
+    .code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .code-filename { font-family: var(--mono); font-size: 13px; color: var(--text); }
+    .code-body { overflow: auto; flex: 1; }
+    pre {
+      padding: 16px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.7;
+      color: var(--text2);
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    /* ── Toast ── */
+    .toast-container { position: fixed; bottom: 24px; right: 24px; display: flex; flex-direction: column; gap: 8px; z-index: 200; }
+    .toast {
+      background: var(--bg2);
+      border: 1px solid var(--border2);
+      border-radius: var(--radius-sm);
+      padding: 10px 16px;
+      font-size: 13px;
+      box-shadow: var(--shadow);
+      animation: slideIn 0.2s ease;
+      max-width: 320px;
+    }
+    .toast.success { border-left: 3px solid var(--green); }
+    .toast.error { border-left: 3px solid var(--red); }
+    .toast.info { border-left: 3px solid var(--blue); }
+    @keyframes slideIn { from { transform: translateX(20px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+    /* ── Loading ── */
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid var(--border2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Scrollbar ── */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--text3); }
+
+    /* ── Responsive ── */
+    @media (max-width: 768px) {
+      .main { grid-template-columns: 1fr; }
+      .sidebar { display: none; }
+      .stats-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+<div class="app" id="app">
+  <!-- Header -->
+  <header>
+    <div class="logo">
+      <div class="logo-icon">⚙</div>
+      <span>Harness Engineering</span>
+    </div>
+    <div style="margin-left: 12px; font-size: 11px; color: var(--text3); background: var(--bg3); padding: 3px 8px; border-radius: 4px; border: 1px solid var(--border);">9-Gate Multi-Agent Platform</div>
+    <div class="header-stats" id="headerStats">
+      <div class="stat-pill"><div class="stat-dot green"></div><span id="statDone">0</span> Done</div>
+      <div class="stat-pill"><div class="stat-dot blue"></div><span id="statRunning">0</span> Running</div>
+      <div class="stat-pill"><div class="stat-dot red"></div><span id="statFailed">0</span> Failed</div>
+      <div class="stat-pill" style="color: var(--text3);">$<span id="statCost">0.0000</span></div>
+    </div>
+  </header>
+
+  <!-- Main -->
+  <div class="main">
+    <!-- Sidebar -->
+    <div class="sidebar">
+      <div class="sidebar-header">
+        <span class="sidebar-title">Tasks</span>
+        <button class="btn btn-ghost btn-sm" onclick="refreshTasks()" title="刷新">↻</button>
+      </div>
+      <div class="task-list" id="taskList">
+        <div style="padding: 20px; text-align: center; color: var(--text3); font-size: 12px;">加载中...</div>
+      </div>
+      <!-- Submit Panel -->
+      <div class="submit-panel">
+        <div style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text3); margin-bottom: 8px;">提交新任务</div>
+        <textarea id="requirementInput" rows="4" placeholder="描述你的需求，例如：实现一个 REST API 服务，支持用户注册和登录..."></textarea>
+        <div class="submit-actions">
+          <button class="btn btn-primary" style="flex:1" onclick="submitTask()" id="submitBtn">
+            <span>▶ 提交任务</span>
+          </button>
+          <button class="btn btn-ghost btn-sm" onclick="document.getElementById('requirementInput').value=''" title="清空">✕</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Content -->
+    <div class="content" id="contentArea">
+      <div class="empty-state" id="emptyState">
+        <div class="empty-icon">⚙</div>
+        <div class="empty-title">选择或提交任务</div>
+        <div class="empty-desc">从左侧选择一个任务查看详情，或在下方输入需求提交新任务</div>
+      </div>
+      <div class="content-inner" id="taskDetail" style="display:none"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Code Modal -->
+<div class="code-modal hidden" id="codeModal" onclick="closeCodeModal(event)">
+  <div class="code-box">
+    <div class="code-header">
+      <span class="code-filename" id="codeFilename"></span>
+      <button class="btn btn-ghost btn-sm" onclick="closeCodeModal()">✕ 关闭</button>
+    </div>
+    <div class="code-body">
+      <pre id="codeContent"></pre>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div class="toast-container" id="toastContainer"></div>
+
+<script>
+const API = '';
+let currentTaskId = null;
+let currentTab = 'overview';
+let refreshInterval = null;
+let sseSource = null;
+
+// ── Utils ──
+function toast(msg, type = 'info') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  document.getElementById('toastContainer').appendChild(el);
+  setTimeout(() => el.remove(), 3500);
+}
+
+function statusBadge(status) {
+  const map = { DONE: 'done', FAILED: 'failed', RUNNING: 'running', STALE: 'stale' };
+  const cls = map[status] || 'stale';
+  return `<span class="badge badge-${cls}">${status}</span>`;
+}
+
+function formatDate(s) {
+  if (!s) return '-';
+  return s.replace('T', ' ').substring(0, 19);
+}
+
+function formatUSD(v) {
+  return '$' + parseFloat(v || 0).toFixed(4);
+}
+
+function getFileIcon(path) {
+  if (path.endsWith('.py')) return '🐍';
+  if (path.endsWith('.md')) return '📝';
+  if (path.endsWith('.json')) return '📋';
+  if (path.endsWith('.yaml') || path.endsWith('.yml')) return '⚙';
+  if (path.endsWith('.txt')) return '📄';
+  if (path.endsWith('.html')) return '🌐';
+  if (path.endsWith('.js')) return '📜';
+  return '📁';
+}
+
+// ── API ──
+async function apiFetch(url, opts = {}) {
+  const res = await fetch(API + url, opts);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || res.statusText);
+  }
+  return res.json();
+}
+
+// ── Stats ──
+async function loadStats() {
+  try {
+    const s = await apiFetch('/api/stats');
+    document.getElementById('statDone').textContent = s.done;
+    document.getElementById('statRunning').textContent = s.running;
+    document.getElementById('statFailed').textContent = s.failed;
+    document.getElementById('statCost').textContent = parseFloat(s.total_cost_usd || 0).toFixed(4);
+  } catch(e) {}
+}
+
+// ── Task List ──
+async function refreshTasks() {
+  try {
+    const tasks = await apiFetch('/api/tasks');
+    renderTaskList(tasks);
+    loadStats();
+  } catch(e) {
+    toast('加载任务列表失败: ' + e.message, 'error');
+  }
+}
+
+function renderTaskList(tasks) {
+  const el = document.getElementById('taskList');
+  if (!tasks.length) {
+    el.innerHTML = '<div style="padding: 20px; text-align: center; color: var(--text3); font-size: 12px;">暂无任务</div>';
+    return;
+  }
+  el.innerHTML = tasks.map(t => `
+    <div class="task-item ${t.id === currentTaskId ? 'active' : ''}" onclick="selectTask('${t.id}')">
+      <div class="task-item-title">${escHtml(t.title || t.id)}</div>
+      <div class="task-item-meta">
+        ${statusBadge(t.status)}
+        <span class="task-item-id">${t.id.substring(0, 12)}…</span>
+      </div>
+    </div>
+  `).join('');
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ── Select Task ──
+async function selectTask(taskId) {
+  currentTaskId = taskId;
+  currentTab = 'overview';
+
+  // 更新侧边栏高亮
+  document.querySelectorAll('.task-item').forEach(el => {
+    el.classList.toggle('active', el.onclick.toString().includes(taskId));
+  });
+
+  document.getElementById('emptyState').style.display = 'none';
+  document.getElementById('taskDetail').style.display = 'block';
+  document.getElementById('taskDetail').innerHTML = '<div style="padding:40px;text-align:center;color:var(--text3)"><div class="spinner"></div><div style="margin-top:12px">加载中...</div></div>';
+
+  // 停止旧的 SSE
+  if (sseSource) { sseSource.close(); sseSource = null; }
+
+  await loadTaskDetail(taskId);
+}
+
+// ── Gate Config ──
+const GATES = ['G0_Intake','G1_Plan','G2_Arch','G3_Gen','G4_Review','G5_Security','G6_QA','G7_Debug','G8_Deliver'];
+const GATE_LABELS = ['Intake','Plan','Arch','Gen','Review','Security','QA','Debug','Deliver'];
+
+function renderGateProgress(currentGate, status) {
+  const currentIdx = GATES.indexOf(currentGate);
+  return `
+    <div class="gate-progress">
+      <div class="card-title">Gate 进度</div>
+      <div class="gate-track">
+        ${GATES.map((g, i) => {
+          let cls = '';
+          if (status === 'DONE') cls = 'done';
+          else if (i < currentIdx) cls = 'done';
+          else if (i === currentIdx) cls = status === 'FAILED' ? 'failed' : 'active';
+          return `
+            ${i > 0 ? `<div class="gate-connector ${i <= currentIdx && status === 'DONE' ? 'done' : i < currentIdx ? 'done' : ''}"></div>` : ''}
+            <div class="gate-node">
+              <div class="gate-circle ${cls}">${i}</div>
+              <div class="gate-label">${GATE_LABELS[i]}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+// ── Load Task Detail ──
+async function loadTaskDetail(taskId) {
+  try {
+    const [task, events, artifacts, llmCalls] = await Promise.all([
+      apiFetch(`/api/tasks/${taskId}`),
+      apiFetch(`/api/tasks/${taskId}/events`),
+      apiFetch(`/api/tasks/${taskId}/artifacts`),
+      apiFetch(`/api/tasks/${taskId}/llm-calls`),
+    ]);
+
+    renderTaskDetail(task, events, artifacts, llmCalls);
+
+    // 如果任务还在运行，启动 SSE
+    if (task.status === 'RUNNING') {
+      startSSE(taskId);
+    }
+  } catch(e) {
+    document.getElementById('taskDetail').innerHTML = `<div style="padding:40px;text-align:center;color:var(--red)">加载失败: ${escHtml(e.message)}</div>`;
+  }
+}
+
+function renderTaskDetail(task, events, artifacts, llmCalls) {
+  const totalTokensIn = llmCalls.reduce((s, c) => s + c.tokens_in, 0);
+  const totalTokensOut = llmCalls.reduce((s, c) => s + c.tokens_out, 0);
+  const totalCost = llmCalls.reduce((s, c) => s + c.usd, 0);
+  const cacheHits = llmCalls.filter(c => c.cache_hit).length;
+
+  const html = `
+    <div class="task-header">
+      <div class="task-title-block">
+        <div class="task-title">${escHtml(task.title || '未命名任务')}</div>
+        <div class="task-id-display">${task.id}</div>
+      </div>
+      <div class="task-actions">
+        ${statusBadge(task.status)}
+        ${task.status === 'RUNNING' ? `<button class="btn btn-ghost btn-sm" onclick="loadTaskDetail('${task.id}')">↻ 刷新</button>` : ''}
+      </div>
+    </div>
+
+    ${renderGateProgress(task.current_gate, task.status)}
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">LLM 调用</div>
+        <div class="stat-value blue">${llmCalls.length}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">缓存命中</div>
+        <div class="stat-value green">${cacheHits}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">总 Token</div>
+        <div class="stat-value purple">${(totalTokensIn + totalTokensOut).toLocaleString()}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">总成本</div>
+        <div class="stat-value" style="font-size:18px">${formatUSD(totalCost)}</div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <div class="tab ${currentTab==='overview'?'active':''}" onclick="switchTab('overview')">概览</div>
+      <div class="tab ${currentTab==='events'?'active':''}" onclick="switchTab('events')">事件流 <span style="color:var(--text3);font-size:11px">(${events.length})</span></div>
+      <div class="tab ${currentTab==='artifacts'?'active':''}" onclick="switchTab('artifacts')">产物 <span style="color:var(--text3);font-size:11px">(${artifacts.length})</span></div>
+      <div class="tab ${currentTab==='llm'?'active':''}" onclick="switchTab('llm')">LLM 调用 <span style="color:var(--text3);font-size:11px">(${llmCalls.length})</span></div>
+    </div>
+
+    <div id="tabContent">
+      ${renderTab(currentTab, task, events, artifacts, llmCalls)}
+    </div>
+  `;
+
+  document.getElementById('taskDetail').innerHTML = html;
+  // 保存数据供 tab 切换用
+  window._taskData = { task, events, artifacts, llmCalls };
+}
+
+function switchTab(tab) {
+  currentTab = tab;
+  const d = window._taskData;
+  if (!d) return;
+  document.querySelectorAll('.tab').forEach(el => {
+    el.classList.toggle('active', el.textContent.trim().startsWith(
+      {overview:'概览', events:'事件流', artifacts:'产物', llm:'LLM'}[tab]
+    ));
+  });
+  document.getElementById('tabContent').innerHTML = renderTab(tab, d.task, d.events, d.artifacts, d.llmCalls);
+}
+
+function renderTab(tab, task, events, artifacts, llmCalls) {
+  if (tab === 'overview') return renderOverview(task, events, llmCalls);
+  if (tab === 'events') return renderEvents(events);
+  if (tab === 'artifacts') return renderArtifacts(artifacts, task.id);
+  if (tab === 'llm') return renderLLMCalls(llmCalls);
+  return '';
+}
+
+function renderOverview(task, events, llmCalls) {
+  const keyEvents = events.filter(e => ['violation','budget_warning','budget_exceeded','debug_decision','rewind','task_final'].includes(e.kind));
+  const totalCost = llmCalls.reduce((s, c) => s + c.usd, 0);
+  const budget = task.budget_usd || 0;
+  const ratio = budget > 0 ? (totalCost / budget * 100).toFixed(1) : null;
+
+  return `
+    <div class="card">
+      <div class="card-title">任务信息</div>
+      <table style="width:100%">
+        <tr><td style="color:var(--text3);width:120px;padding:4px 0">状态</td><td>${statusBadge(task.status)}</td></tr>
+        <tr><td style="color:var(--text3);padding:4px 0">当前 Gate</td><td style="font-family:var(--mono);color:var(--accent2)">${task.current_gate}</td></tr>
+        <tr><td style="color:var(--text3);padding:4px 0">创建时间</td><td>${formatDate(task.created_at)}</td></tr>
+        <tr><td style="color:var(--text3);padding:4px 0">更新时间</td><td>${formatDate(task.updated_at)}</td></tr>
+        <tr><td style="color:var(--text3);padding:4px 0">预算</td><td>${formatUSD(budget)} ${ratio ? `<span style="color:var(--text3);font-size:11px">(已用 ${ratio}%)</span>` : ''}</td></tr>
+        <tr><td style="color:var(--text3);padding:4px 0">实际花费</td><td style="color:var(--green)">${formatUSD(totalCost)}</td></tr>
+      </table>
+    </div>
+
+    ${keyEvents.length ? `
+    <div class="card">
+      <div class="card-title">⚠ 关键事件</div>
+      <div class="event-list">
+        ${keyEvents.map(e => `
+          <div class="event-row" style="grid-template-columns:40px 140px 120px 100px 1fr">
+            <span class="event-seq">#${e.seq}</span>
+            <span class="event-kind ${e.kind}">${e.kind}</span>
+            <span class="event-gate">${e.gate || '-'}</span>
+            <span class="event-agent">${e.agent || '-'}</span>
+            <span class="event-time">${formatDate(e.created_at)}</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+    ` : `
+    <div class="card" style="text-align:center;color:var(--green);padding:20px">
+      ✅ 主路径一次通过，无异常事件
+    </div>
+    `}
+  `;
+}
+
+function renderEvents(events) {
+  if (!events.length) return '<div class="card" style="text-align:center;color:var(--text3)">暂无事件</div>';
+  return `
+    <div class="card">
+      <div class="card-title">事件流（共 ${events.length} 条）</div>
+      <div class="event-list">
+        <div class="event-row" style="color:var(--text3);font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.6px">
+          <span>SEQ</span><span>KIND</span><span>GATE</span><span>AGENT</span><span>TIME</span>
+        </div>
+        ${events.map(e => `
+          <div class="event-row">
+            <span class="event-seq">${e.seq}</span>
+            <span class="event-kind ${e.kind}">${e.kind}</span>
+            <span class="event-gate">${e.gate || '-'}</span>
+            <span class="event-agent">${e.agent || '-'}</span>
+            <span class="event-time">${formatDate(e.created_at)}</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderArtifacts(artifacts, taskId) {
+  if (!artifacts.length) return '<div class="card" style="text-align:center;color:var(--text3)">暂无产物</div>';
+  return `
+    <div class="card">
+      <div class="card-title">产物清单（共 ${artifacts.length} 个）</div>
+      ${artifacts.map(a => `
+        <div class="artifact-item" onclick="viewArtifact('${taskId}', '${escHtml(a.path)}')">
+          <div class="artifact-icon">${getFileIcon(a.path)}</div>
+          <div class="artifact-info">
+            <div class="artifact-path">${escHtml(a.path)}</div>
+            <div class="artifact-meta">${a.size_bytes} bytes · ${a.hash.substring(0,12)}…</div>
+          </div>
+          <div class="artifact-owner">${a.owner_agent}</div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderLLMCalls(llmCalls) {
+  if (!llmCalls.length) return '<div class="card" style="text-align:center;color:var(--text3)">无 LLM 调用（Stub 模式）</div>';
+
+  // 按 agent 汇总
+  const byAgent = {};
+  llmCalls.forEach(c => {
+    if (!byAgent[c.agent]) byAgent[c.agent] = { calls: 0, tokens_in: 0, tokens_out: 0, usd: 0 };
+    byAgent[c.agent].calls++;
+    byAgent[c.agent].tokens_in += c.tokens_in;
+    byAgent[c.agent].tokens_out += c.tokens_out;
+    byAgent[c.agent].usd += c.usd;
+  });
+
+  return `
+    <div class="card">
+      <div class="card-title">Agent 汇总</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Agent</th><th class="text-right">调用次数</th><th class="text-right">Tokens In</th><th class="text-right">Tokens Out</th><th class="text-right">成本</th></tr></thead>
+          <tbody>
+            ${Object.entries(byAgent).map(([agent, s]) => `
+              <tr>
+                <td style="color:var(--purple)">${agent}</td>
+                <td class="text-right mono">${s.calls}</td>
+                <td class="text-right mono">${s.tokens_in.toLocaleString()}</td>
+                <td class="text-right mono">${s.tokens_out.toLocaleString()}</td>
+                <td class="text-right mono" style="color:var(--green)">${formatUSD(s.usd)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">调用明细</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Agent</th><th>Gate</th><th>Model</th><th class="text-right">In</th><th class="text-right">Out</th><th>Cache</th><th>Status</th><th class="text-right">Cost</th><th class="text-right">ms</th></tr></thead>
+          <tbody>
+            ${llmCalls.map((c, i) => `
+              <tr>
+                <td class="mono" style="color:var(--text3)">${i+1}</td>
+                <td style="color:var(--purple)">${c.agent}</td>
+                <td class="mono" style="font-size:11px">${c.gate || '-'}</td>
+                <td class="mono" style="font-size:11px;color:var(--text3)">${c.model}</td>
+                <td class="text-right mono">${c.tokens_in.toLocaleString()}</td>
+                <td class="text-right mono">${c.tokens_out.toLocaleString()}</td>
+                <td class="text-right ${c.cache_hit ? 'cache-hit' : 'cache-miss'}">${c.cache_hit ? '✓' : '—'}</td>
+                <td style="font-size:11px">${c.status}</td>
+                <td class="text-right mono" style="color:var(--green)">${formatUSD(c.usd)}</td>
+                <td class="text-right mono" style="color:var(--text3)">${c.duration_ms}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+// ── Artifact Viewer ──
+async function viewArtifact(taskId, path) {
+  document.getElementById('codeFilename').textContent = path;
+  document.getElementById('codeContent').textContent = '加载中...';
+  document.getElementById('codeModal').classList.remove('hidden');
+  try {
+    const data = await apiFetch(`/api/tasks/${taskId}/artifacts/${path}`);
+    document.getElementById('codeContent').textContent = data.content;
+  } catch(e) {
+    document.getElementById('codeContent').textContent = '加载失败: ' + e.message;
+  }
+}
+
+function closeCodeModal(e) {
+  if (!e || e.target === document.getElementById('codeModal')) {
+    document.getElementById('codeModal').classList.add('hidden');
+  }
+}
+
+// ── Submit Task ──
+async function submitTask() {
+  const req = document.getElementById('requirementInput').value.trim();
+  if (!req) { toast('请输入需求内容', 'error'); return; }
+
+  const btn = document.getElementById('submitBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 提交中...';
+
+  try {
+    await apiFetch('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requirement: req }),
+    });
+    toast('任务已提交，正在后台运行', 'success');
+    document.getElementById('requirementInput').value = '';
+    await refreshTasks();
+    // 自动选中最新任务
+    const tasks = await apiFetch('/api/tasks');
+    if (tasks.length > 0) {
+      setTimeout(() => selectTask(tasks[0].id), 500);
+    }
+  } catch(e) {
+    toast('提交失败: ' + e.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<span>▶ 提交任务</span>';
+  }
+}
+
+// ── SSE ──
+function startSSE(taskId) {
+  if (sseSource) { sseSource.close(); }
+  sseSource = new EventSource(`${API}/api/tasks/${taskId}/stream`);
+  sseSource.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'ping') return;
+    if (msg.type === 'status' || msg.type === 'done') {
+      // 刷新任务详情
+      loadTaskDetail(taskId);
+      refreshTasks();
+    }
+    if (msg.type === 'done' || msg.type === 'error') {
+      sseSource.close();
+      sseSource = null;
+    }
+  };
+  sseSource.onerror = () => {
+    sseSource.close();
+    sseSource = null;
+  };
+}
+
+// ── Init ──
+async function init() {
+  await refreshTasks();
+  // 定时刷新（只刷新运行中的任务）
+  setInterval(async () => {
+    await refreshTasks();
+    if (currentTaskId) {
+      const task = await apiFetch(`/api/tasks/${currentTaskId}`).catch(() => null);
+      if (task && task.status === 'RUNNING') {
+        // 只更新 Gate 进度和统计，不重建整个详情页
+        await loadTaskDetail(currentTaskId);
+      }
+    }
+  }, 8000);
+}
+
+// 键盘快捷键
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeCodeModal();
+  if (e.key === 'Enter' && e.ctrlKey) submitTask();
+});
+
+init();
+</script>
+</body>
+</html>

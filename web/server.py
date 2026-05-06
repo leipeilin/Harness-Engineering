@@ -1,0 +1,416 @@
+"""Harness Engineering Web Server — FastAPI 后端服务
+
+提供 REST API + SSE 实时推送，供前端 UI 调用。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any, AsyncGenerator
+
+# 将 src 目录加入 Python 路径
+_repo_root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_repo_root / "src"))
+
+# 加载 .env.local
+_env_file = _repo_root / ".env.local"
+if _env_file.exists():
+    for _raw in _env_file.read_text(encoding="utf-8").splitlines():
+        _line = _raw.strip()
+        if not _line or _line.startswith("#"):
+            continue
+        if _line.startswith("export "):
+            _line = _line[len("export "):]
+        if "=" not in _line:
+            continue
+        _k, _, _v = _line.partition("=")
+        _k = _k.strip()
+        _v = _v.strip().strip('"').strip("'")
+        if _k and _k not in os.environ:
+            os.environ[_k] = _v
+
+from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from harness.storage import repo
+from harness.storage.db import init_db, session_scope
+from harness.storage.models import LLMCall
+from sqlmodel import select
+
+# 初始化数据库
+init_db()
+
+app = FastAPI(
+    title="Harness Engineering API",
+    description="9-Gate 多 Agent 代码工程平台 Web API",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# 挂载静态文件
+_static_dir = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
+
+# 任务运行状态追踪（task_id -> status）
+_running_tasks: dict[str, str] = {}
+# SSE 订阅者（task_id -> list of queues）
+_sse_subscribers: dict[str, list[asyncio.Queue]] = {}
+
+
+# ─────────────────────────────────────────────────────────────
+# Pydantic 模型
+# ─────────────────────────────────────────────────────────────
+class TaskSubmitRequest(BaseModel):
+    requirement: str
+
+
+class TaskResponse(BaseModel):
+    id: str
+    title: str
+    status: str
+    current_gate: str
+    created_at: str
+    updated_at: str
+    cost_used_usd: float
+    budget_usd: float
+
+
+class EventResponse(BaseModel):
+    id: int | None
+    seq: int
+    kind: str
+    gate: str | None
+    agent: str | None
+    payload: dict[str, Any]
+    created_at: str
+
+
+class ArtifactResponse(BaseModel):
+    path: str
+    owner_agent: str
+    size_bytes: int
+    hash: str
+    created_at: str
+
+
+class LLMCallResponse(BaseModel):
+    id: int | None
+    agent: str
+    gate: str | None
+    model: str
+    tokens_in: int
+    tokens_out: int
+    usd: float
+    cache_hit: bool
+    status: str
+    duration_ms: int
+    created_at: str
+
+
+def _fmt_dt(dt: datetime | None) -> str:
+    if dt is None:
+        return ""
+    return dt.isoformat(timespec="seconds")
+
+
+def _task_to_resp(t) -> TaskResponse:
+    return TaskResponse(
+        id=t.id,
+        title=t.title or "",
+        status=t.status,
+        current_gate=t.current_gate,
+        created_at=_fmt_dt(t.created_at),
+        updated_at=_fmt_dt(t.updated_at),
+        cost_used_usd=float(t.cost_used_usd or 0),
+        budget_usd=float(t.budget_usd or 0),
+    )
+
+
+# ─────────────────────────────────────────────────────────────
+# 路由
+# ─────────────────────────────────────────────────────────────
+@app.get("/", response_class=HTMLResponse)
+async def index():
+    """返回前端 SPA 页面。"""
+    html_file = _static_dir / "index.html"
+    if html_file.exists():
+        return HTMLResponse(content=html_file.read_text(encoding="utf-8"))
+    return HTMLResponse(content="<h1>Harness Engineering</h1><p>Static files not found.</p>")
+
+
+@app.get("/api/health")
+async def health():
+    """健康检查。"""
+    return {"status": "ok", "service": "harness-engineering-web"}
+
+
+@app.get("/api/tasks", response_model=list[TaskResponse])
+async def list_tasks():
+    """列出所有任务。"""
+    tasks = repo.list_tasks()
+    return [_task_to_resp(t) for t in tasks]
+
+
+@app.get("/api/tasks/{task_id}", response_model=TaskResponse)
+async def get_task(task_id: str):
+    """获取单个任务详情。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    return _task_to_resp(task)
+
+
+@app.post("/api/tasks", response_model=dict)
+async def submit_task(req: TaskSubmitRequest, background_tasks: BackgroundTasks):
+    """提交新任务（异步后台运行）。"""
+    if not req.requirement.strip():
+        raise HTTPException(status_code=400, detail="需求内容不能为空")
+
+    # 写入临时文件
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".txt", delete=False, encoding="utf-8"
+    ) as f:
+        f.write(req.requirement)
+        tmp_path = f.name
+
+    # 在后台运行任务
+    background_tasks.add_task(_run_task_background, tmp_path)
+    return {"message": "任务已提交，正在后台运行", "status": "submitted"}
+
+
+async def _run_task_background(tmp_path: str):
+    """后台异步运行任务。"""
+    loop = asyncio.get_event_loop()
+    task_id = None
+    try:
+        # 在线程池中运行同步的 Orchestrator
+        task_id = await loop.run_in_executor(None, _run_orchestrator, tmp_path)
+    except Exception as e:
+        if task_id:
+            await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
+    finally:
+        try:
+            Path(tmp_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _run_orchestrator(tmp_path: str) -> str:
+    """同步运行 Orchestrator（在线程池中执行）。"""
+    from harness.orchestrator import Orchestrator
+
+    text = Path(tmp_path).read_text(encoding="utf-8")
+    orch = Orchestrator()
+    orch.bootstrap()
+    task_id = orch.submit(text)
+    _running_tasks[task_id] = "running"
+    try:
+        orch.run_to_end(task_id)
+        _running_tasks[task_id] = "done"
+    except Exception as e:
+        _running_tasks[task_id] = "failed"
+        raise
+    return task_id
+
+
+@app.get("/api/tasks/{task_id}/events", response_model=list[EventResponse])
+async def get_task_events(task_id: str, kind: str | None = None, tail: int = 0):
+    """获取任务事件列表。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+
+    events = repo.list_events(task_id)
+    if kind:
+        wanted = {k.strip() for k in kind.split(",") if k.strip()}
+        events = [e for e in events if e.kind in wanted]
+    if tail > 0:
+        events = events[-tail:]
+
+    return [
+        EventResponse(
+            id=e.id,
+            seq=e.seq,
+            kind=e.kind,
+            gate=e.gate,
+            agent=e.agent,
+            payload=e.payload or {},
+            created_at=_fmt_dt(e.created_at),
+        )
+        for e in events
+    ]
+
+
+@app.get("/api/tasks/{task_id}/artifacts", response_model=list[ArtifactResponse])
+async def get_task_artifacts(task_id: str):
+    """获取任务产物列表。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+
+    arts = repo.list_artifacts(task_id)
+    return [
+        ArtifactResponse(
+            path=a.path,
+            owner_agent=a.owner_agent,
+            size_bytes=a.size_bytes,
+            hash=a.hash,
+            created_at=_fmt_dt(a.created_at),
+        )
+        for a in arts
+    ]
+
+
+@app.get("/api/tasks/{task_id}/artifacts/{artifact_path:path}")
+async def get_artifact_content(task_id: str, artifact_path: str):
+    """获取 artifact 文件内容。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    try:
+        content = repo.read_artifact(task_id, artifact_path)
+        return {"content": content.decode("utf-8", errors="replace")}
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"产物 {artifact_path} 不存在")
+
+
+@app.get("/api/tasks/{task_id}/llm-calls", response_model=list[LLMCallResponse])
+async def get_task_llm_calls(task_id: str):
+    """获取任务 LLM 调用记录。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+
+    with session_scope() as s:
+        stmt = select(LLMCall).where(LLMCall.task_id == task_id).order_by(LLMCall.id.asc())
+        calls = list(s.exec(stmt).all())
+
+    return [
+        LLMCallResponse(
+            id=c.id,
+            agent=c.agent,
+            gate=c.gate,
+            model=c.model,
+            tokens_in=c.tokens_in,
+            tokens_out=c.tokens_out,
+            usd=c.usd,
+            cache_hit=c.cache_hit,
+            status=c.status,
+            duration_ms=c.duration_ms,
+            created_at=_fmt_dt(c.created_at),
+        )
+        for c in calls
+    ]
+
+
+@app.get("/api/tasks/{task_id}/stream")
+async def task_stream(task_id: str):
+    """SSE 实时推送任务事件流。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+
+    queue: asyncio.Queue = asyncio.Queue()
+    if task_id not in _sse_subscribers:
+        _sse_subscribers[task_id] = []
+    _sse_subscribers[task_id].append(queue)
+
+    async def event_generator() -> AsyncGenerator[str, None]:
+        # 先推送当前已有的事件
+        events = repo.list_events(task_id)
+        for e in events:
+            data = json.dumps({
+                "type": "event",
+                "seq": e.seq,
+                "kind": e.kind,
+                "gate": e.gate,
+                "agent": e.agent,
+                "payload": e.payload,
+                "created_at": _fmt_dt(e.created_at),
+            }, ensure_ascii=False)
+            yield f"data: {data}\n\n"
+
+        # 推送当前任务状态
+        t = repo.get_task(task_id)
+        if t:
+            status_data = json.dumps({
+                "type": "status",
+                "status": t.status,
+                "current_gate": t.current_gate,
+            }, ensure_ascii=False)
+            yield f"data: {status_data}\n\n"
+
+        # 如果任务已完成，直接结束
+        if t and t.status in ("DONE", "FAILED"):
+            _sse_subscribers.get(task_id, []).remove(queue)
+            return
+
+        # 等待新事件
+        try:
+            while True:
+                try:
+                    msg = await asyncio.wait_for(queue.get(), timeout=30.0)
+                    yield f"data: {json.dumps(msg, ensure_ascii=False)}\n\n"
+                    if msg.get("type") in ("done", "error"):
+                        break
+                except asyncio.TimeoutError:
+                    yield "data: {\"type\": \"ping\"}\n\n"
+        finally:
+            subs = _sse_subscribers.get(task_id, [])
+            if queue in subs:
+                subs.remove(queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def _broadcast_sse(task_id: str, message: dict):
+    """向所有订阅者广播 SSE 消息。"""
+    subs = _sse_subscribers.get(task_id, [])
+    for q in subs:
+        await q.put(message)
+
+
+@app.get("/api/stats")
+async def get_stats():
+    """获取全局统计信息。"""
+    tasks = repo.list_tasks()
+    total = len(tasks)
+    done = sum(1 for t in tasks if t.status == "DONE")
+    failed = sum(1 for t in tasks if t.status == "FAILED")
+    running = sum(1 for t in tasks if t.status == "RUNNING")
+    total_cost = sum(float(t.cost_used_usd or 0) for t in tasks)
+
+    return {
+        "total_tasks": total,
+        "done": done,
+        "failed": failed,
+        "running": running,
+        "total_cost_usd": round(total_cost, 4),
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8080, reload=True)
