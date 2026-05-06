@@ -136,6 +136,7 @@ echo "feat(observability): 实现Route C观测性升级" | .git/hooks/commit-msg
 1. **提交模板**: `.gitmessage`
 2. **Hook检查**: `.git/hooks/commit-msg`
 3. **配置脚本**: `scripts/setup_git_commit_rules.sh`
+4. **检测脚本**: `scripts/check_commit.py`
 
 ### 使用方式
 ```bash
@@ -144,6 +145,48 @@ git commit -t .gitmessage
 
 # 或直接使用标准格式
 git commit -m "feat(scope): description"
+
+# 检测历史提交的规范符合度
+python scripts/check_commit.py <commit_hash>
+
+# 检测最新提交
+python scripts/check_commit.py
+
+# 显示详细分析
+python scripts/check_commit.py <commit_hash> --verbose
+
+# 查看允许的范围列表
+python scripts/check_commit.py --list-scopes
+```
+
+### 检测脚本示例
+```bash
+# 检测特定提交
+python scripts/check_commit.py 7eed2bcc624cc25b935d35090c3ad0f7f258914c
+
+# 输出示例:
+# 🔍 分析提交: 7eed2bcc
+# 📅 提交时间: Wed May 6 20:32:52 2026 +0800
+# 👤 作者: perrinlei <perrinlei@tencent.com>
+# 
+# 📝 提交消息:
+# --------------------------------------------------
+# Route C: 观测性升级完成
+# 
+# - 集成OpenTelemetry分布式追踪功能
+# - 实现Mermaid Gate图生成和可视化
+# - 增强he task report命令的观测性能力
+# - 添加配置管理和测试脚本
+# - 所有功能测试通过
+# --------------------------------------------------
+# 
+# ❌ 格式检查未通过
+# 
+# 🚨 问题:
+#   • 第一行格式不符合标准格式: <type>(<scope>): <subject>
+# 
+# 💡 改进建议:
+#   • 建议格式: feat(observability): 观测性升级完成
 ```
 
 ## 总结
@@ -155,4 +198,10 @@ Commit `7eed2bcc624cc25b935d35090c3ad0f7f258914c`在内容描述方面表现良�
 3. **自动化工具集成**：标准格式便于CI/CD工具处理
 4. **项目维护性**：清晰的提交历史便于问题定位
 
-建议在后续提交中遵循已建立的git提交规范，提升项目的整体质量。
+**新的检测脚本** `scripts/check_commit.py` 提供了对历史提交的自动化分析能力，可以：
+- 接受任意commit hash参数进行检测
+- 提供详细的格式问题分析
+- 给出具体的改进建议
+- 支持批量检测和详细分析模式
+
+建议在后续提交中遵循已建立的git提交规范，并使用新的检测工具来验证提交消息的符合度。
