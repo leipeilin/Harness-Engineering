@@ -171,12 +171,9 @@ function _renderCodeContent(path, content) {
 
   // 带行号的代码视图
   const lines = content.split('\n');
-  const lineHtml = lines.map((line, i) => `
-    <div class="code-line">
-      <span class="code-line-num">${i + 1}</span>
-      <span class="code-line-content">${escHtml(line)}</span>
-    </div>
-  `).join('');
+  const lineHtml = lines.map((line, i) =>
+    `<div class="code-line"><span class="code-line-num">${i + 1}</span><span class="code-line-content">${escHtml(line)}</span></div>`
+  ).join('');
 
   el.innerHTML = `<pre class="${isWrap ? 'wrap' : ''}">${lineHtml}</pre>`;
 }

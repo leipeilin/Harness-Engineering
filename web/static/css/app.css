@@ -883,10 +883,10 @@ tbody tr:hover td { background: var(--bg3); }
 .code-header-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .code-body { overflow: auto; flex: 1; position: relative; }
 .code-body pre {
-  padding: 20px;
+  padding: 16px 20px;
   font-family: var(--mono);
   font-size: 12.5px;
-  line-height: 1.75;
+  line-height: 1.5;
   color: var(--text2);
   white-space: pre;
   tab-size: 2;
