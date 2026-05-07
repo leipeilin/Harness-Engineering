@@ -31,7 +31,7 @@ _SYSTEM_PROMPT = (
     "based on spec acceptance criteria. Output valid JSON only."
 )
 
-# 默认覆盖率阈值（可被 contract 覆盖）
+# 默认覆盖率阈值（当 contract 未配置 coverage_threshold 时使用）
 _DEFAULT_COVERAGE_THRESHOLD = 0.8
 
 # tests/*.py 路径模式（与 contract write_scope 对齐）
@@ -113,7 +113,8 @@ class QA(BaseAgent):
         # 把主源码文件名（含 .py，含 uuid）作为 import_hint，配合 prompt 里的
         # importlib 动态加载样板；不要尝试传纯 module 名（uuid 文件名不是合法 module）
         import_hint = source_files[0]["file_name"]
-        threshold = _DEFAULT_COVERAGE_THRESHOLD
+        # 优先从 contract 读取阈值，未配置则使用模块默认值
+        threshold = float(self.contract.get("coverage_threshold") or _DEFAULT_COVERAGE_THRESHOLD)
 
         user_prompt = render(
             "qa",

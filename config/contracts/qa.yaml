@@ -1,6 +1,7 @@
 # QA Agent 契约
 agent: QA
 model_tier: medium
+coverage_threshold: 0.8        # 测试覆盖率阈值，低于此值判定为 FAIL
 bound_stages:
   - G7_Test
 must_read:
