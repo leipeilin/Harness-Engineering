@@ -46,7 +46,12 @@ function statusBadge(status) {
  */
 function formatDate(s) {
   if (!s) return '-';
-  return s.replace('T', ' ').substring(0, 19);
+  // 后端返回 UTC 时间，末尾补 'Z' 让浏览器正确解析为 UTC，再转本地时间
+  const d = new Date(s.endsWith('Z') ? s : s + 'Z');
+  if (isNaN(d)) return s.replace('T', ' ').substring(0, 19);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ` +
+         `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 /**
@@ -87,7 +92,9 @@ function getFileIcon(path) {
  */
 function formatRelativeTime(s) {
   if (!s) return '';
-  const diff = Date.now() - new Date(s).getTime();
+  // 同样补 'Z' 确保按 UTC 解析
+  const d = new Date(s.endsWith('Z') ? s : s + 'Z');
+  const diff = Date.now() - d.getTime();
   const mins  = Math.floor(diff / 60000);
   const hours = Math.floor(diff / 3600000);
   const days  = Math.floor(diff / 86400000);
