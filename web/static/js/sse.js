@@ -3,37 +3,85 @@
  * 订阅任务事件流，收到消息后触发详情刷新
  */
 
+// 当前 SSE 订阅的任务 ID，用于防止旧连接回调污染新连接
+let _sseTaskId = null;
+
 /**
  * 启动 SSE 连接，监听指定任务的实时事件
+ * 同一任务重复调用时直接跳过，避免重复订阅
  * @param {string} taskId
  */
 function startSSE(taskId) {
-  // 关闭旧连接，避免重复订阅
-  if (sseSource) { sseSource.close(); }
+  // 同一任务已有活跃连接，直接跳过，防止重复订阅
+  if (sseSource && _sseTaskId === taskId) return;
 
-  sseSource = new EventSource(`${API}/api/tasks/${encodeURIComponent(taskId)}/stream`);
+  // 关闭旧连接
+  if (sseSource) {
+    sseSource.close();
+    sseSource = null;
+  }
 
-  sseSource.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+  _sseTaskId = taskId;
+  const source = new EventSource(`${API}/api/tasks/${encodeURIComponent(taskId)}/stream`);
+  sseSource = source;
+
+  source.onmessage = (e) => {
+    // 旧连接的回调：若当前 SSE 已切换到其他任务，直接丢弃
+    if (source !== sseSource || _sseTaskId !== taskId) return;
+
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
 
     // ping 心跳包，忽略
     if (msg.type === 'ping') return;
 
-    // 状态变更或任务完成时刷新详情和任务列表
-    if (msg.type === 'status' || msg.type === 'done') {
-      loadTaskDetail(taskId);
+    // 收到新事件：仅刷新侧边栏任务列表（轻量操作，不重建 SSE）
+    if (msg.type === 'event') {
+      refreshTasks();
+      return;
+    }
+
+    // 任务完成或出错：做一次完整详情刷新，然后关闭连接
+    if (msg.type === 'done' || msg.type === 'error') {
+      source.close();
+      sseSource = null;
+      _sseTaskId = null;
+      // 任务已结束，重新加载详情（此时 status 为 DONE/FAILED，不会再触发 startSSE）
+      if (taskId === currentTaskId) {
+        loadTaskDetail(taskId);
+      }
+      refreshTasks();
+      return;
+    }
+
+    // status 消息：仅更新 Gate 进度条，不重新加载全部详情
+    if (msg.type === 'status' && taskId === currentTaskId) {
+      _updateGateProgress(msg.status, msg.current_gate);
       refreshTasks();
     }
-
-    // 任务结束（完成或出错），关闭 SSE 连接
-    if (msg.type === 'done' || msg.type === 'error') {
-      sseSource.close();
-      sseSource = null;
-    }
   };
 
-  sseSource.onerror = () => {
-    sseSource.close();
+  source.onerror = () => {
+    if (source !== sseSource) return; // 已被新连接替换，忽略
+    source.close();
     sseSource = null;
+    _sseTaskId = null;
   };
+}
+
+/**
+ * 轻量更新 Gate 进度条，避免整页重渲染
+ * @param {string} status
+ * @param {string} currentGate
+ */
+function _updateGateProgress(status, currentGate) {
+  if (!_taskData) return;
+  // 更新缓存中的任务状态
+  _taskData.task.status       = status;
+  _taskData.task.current_gate = currentGate;
+  // 仅重渲染 Gate 流水线区域
+  const pipelineEl = document.querySelector('.gate-pipeline-wrap');
+  if (pipelineEl) {
+    pipelineEl.outerHTML = renderGatePipeline(currentGate, status, _taskData.artifacts);
+  }
 }

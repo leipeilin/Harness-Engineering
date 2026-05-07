@@ -21,9 +21,10 @@ function startPolling() {
   if (refreshInterval) return;
   refreshInterval = setInterval(async () => {
     await refreshTasks();
-    // 仅当 SSE 未连接时才轮询详情，避免与 SSE 双重触发
-    if (currentTaskId && !sseSource) {
+    // 有 SSE 连接或正在加载时，不触发轮询详情，避免与 SSE 并发
+    if (currentTaskId && !sseSource && !_loadingTaskId) {
       const task = await apiFetch(`/api/tasks/${currentTaskId}`).catch(() => null);
+      // 仅 RUNNING 状态才需要轮询刷新详情（DONE/FAILED 状态无需轮询）
       if (task && task.status === 'RUNNING') {
         await loadTaskDetail(currentTaskId);
       }

@@ -11,11 +11,17 @@ function toggleSidebar() {
   document.querySelector('.sidebar').classList.toggle('open');
 }
 
+// 防止并发加载的竞态标记
+let _loadingTaskId = null;
+
 // ═══════════════════════════════════════════════════════════
 // 选择任务
 // ═══════════════════════════════════════════════════════════
 
 async function selectTask(taskId) {
+  // 如果点击的就是当前正在加载的任务，直接跳过，防止重复加载导致卡死
+  if (taskId === currentTaskId && _loadingTaskId === taskId) return;
+
   currentTaskId = taskId;
   currentTab    = 'overview';
 
@@ -31,6 +37,7 @@ async function selectTask(taskId) {
       <div>加载任务详情...</div>
     </div>`;
 
+  // 关闭旧的 SSE 连接
   if (sseSource) { sseSource.close(); sseSource = null; }
   document.querySelector('.sidebar').classList.remove('open');
 
@@ -42,6 +49,10 @@ async function selectTask(taskId) {
 // ═══════════════════════════════════════════════════════════
 
 async function loadTaskDetail(taskId) {
+  // 如果该任务已在加载中，跳过，防止并发请求堆积
+  if (_loadingTaskId === taskId) return;
+  _loadingTaskId = taskId;
+
   try {
     const [task, events, artifacts, llmCalls] = await Promise.all([
       apiFetch(`/api/tasks/${taskId}`),
@@ -50,17 +61,25 @@ async function loadTaskDetail(taskId) {
       apiFetch(`/api/tasks/${taskId}/llm-calls`),
     ]);
 
+    // 加载期间用户已切换到其他任务，丢弃返回结果
+    if (taskId !== currentTaskId) return;
+
     renderTaskDetail(task, events, artifacts, llmCalls);
 
-    if (task.status === 'RUNNING') {
+    // 仅当任务仍在运行且当前无 SSE 连接时才启动
+    if (task.status === 'RUNNING' && !sseSource) {
       startSSE(taskId);
     }
   } catch (e) {
+    if (taskId !== currentTaskId) return;
     document.getElementById('taskDetail').innerHTML =
       `<div class="loading-block" style="color:var(--red)">
          <div style="font-size:24px">⚠</div>
          <div>加载失败: ${escHtml(e.message)}</div>
        </div>`;
+  } finally {
+    // 无论成功失败，都清除加载标记
+    if (_loadingTaskId === taskId) _loadingTaskId = null;
   }
 }
 
