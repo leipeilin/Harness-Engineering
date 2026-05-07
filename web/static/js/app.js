@@ -9,6 +9,7 @@ let currentTab     = 'overview'; // 当前激活的 Tab
 let refreshInterval = null;  // 轮询定时器句柄
 let sseSource      = null;   // 当前 SSE 连接
 let _taskData      = null;   // 当前任务详情数据缓存
+let _currentArtifact = null; // 当前预览的产物
 
 // ── 轮询管理 ──
 
@@ -61,8 +62,11 @@ async function init() {
 
 // ── 全局键盘快捷键 ──
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape')                closeCodeModal();
-  if (e.key === 'Enter' && e.ctrlKey)   submitTask();
+  if (e.key === 'Escape') {
+    closeCodeModal();
+    closeGatePanel();
+  }
+  if (e.key === 'Enter' && e.ctrlKey) submitTask();
 });
 
 // 启动应用

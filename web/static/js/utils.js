@@ -64,12 +64,35 @@ function formatUSD(v) {
  * @returns {string}
  */
 function getFileIcon(path) {
-  if (path.endsWith('.py'))                        return '🐍';
-  if (path.endsWith('.md'))                        return '📝';
-  if (path.endsWith('.json'))                      return '📋';
-  if (path.endsWith('.yaml') || path.endsWith('.yml')) return '⚙';
-  if (path.endsWith('.txt'))                       return '📄';
-  if (path.endsWith('.html'))                      return '🌐';
-  if (path.endsWith('.js'))                        return '📜';
+  if (path.endsWith('.py'))                            return '🐍';
+  if (path.endsWith('.md') || path.endsWith('.markdown')) return '📝';
+  if (path.endsWith('.json'))                          return '📋';
+  if (path.endsWith('.yaml') || path.endsWith('.yml')) return '⚙️';
+  if (path.endsWith('.txt'))                           return '📄';
+  if (path.endsWith('.html'))                          return '🌐';
+  if (path.endsWith('.js') || path.endsWith('.ts'))    return '📜';
+  if (path.endsWith('.css'))                           return '🎨';
+  if (path.endsWith('.sh') || path.endsWith('.bash'))  return '🖥️';
+  if (path.endsWith('.sql'))                           return '🗄️';
+  if (path.endsWith('.go'))                            return '🔵';
+  if (path.endsWith('.rs'))                            return '🦀';
+  if (path.endsWith('.java'))                          return '☕';
   return '📁';
+}
+
+/**
+ * 格式化为相对时间（如 "3 分钟前"）
+ * @param {string|null} s  ISO 日期字符串
+ * @returns {string}
+ */
+function formatRelativeTime(s) {
+  if (!s) return '';
+  const diff = Date.now() - new Date(s).getTime();
+  const mins  = Math.floor(diff / 60000);
+  const hours = Math.floor(diff / 3600000);
+  const days  = Math.floor(diff / 86400000);
+  if (mins  < 1)   return '刚刚';
+  if (mins  < 60)  return `${mins}m 前`;
+  if (hours < 24)  return `${hours}h 前`;
+  return `${days}d 前`;
 }
