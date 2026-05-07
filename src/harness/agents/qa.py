@@ -32,7 +32,7 @@ _SYSTEM_PROMPT = (
 )
 
 # 默认覆盖率阈值（可被 contract 覆盖）
-_DEFAULT_COVERAGE_THRESHOLD = 0.6
+_DEFAULT_COVERAGE_THRESHOLD = 0.8
 
 # tests/*.py 路径模式（与 contract write_scope 对齐）
 _VALID_TEST_PATH = re.compile(r"^tests/[A-Za-z0-9_./\-]+\.py$")

@@ -11,7 +11,7 @@ must_write:
   - test_report.md
   - coverage_report.json
 may_block_when:
-  - "覆盖率低于阈值（默认 60%）"
+  - "覆盖率低于阈值（默认 80%）"
   - "spec 中 FR 缺少 acceptance_criteria"
 must_escalate_to_pm_when: []
 forbidden:

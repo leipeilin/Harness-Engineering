@@ -231,7 +231,7 @@ class QAOutput(BaseModel):
     summary: str = Field(..., min_length=1, max_length=600)
     test_cases: list[QATestCase] = Field(..., min_length=1)
     coverage_estimate: float = Field(..., ge=0.0, le=1.0)
-    coverage_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+coverage_threshold: float = Field(default=0.8, ge=0.0, le=1.0)
     missing_coverage: list[str] = Field(
         default_factory=list,
         description="已知未覆盖的 FR/分支说明（可留空）",

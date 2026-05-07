@@ -136,7 +136,7 @@ def _ok_payload(task_id: str, **overrides) -> dict[str, Any]:
         "summary": "覆盖 FR-01-hello 的 happy path。",
         "test_cases": [_one_test_case(task_id)],
         "coverage_estimate": 0.9,
-        "coverage_threshold": 0.6,
+        "coverage_threshold": 0.8,
         "missing_coverage": [],
     }
     base.update(overrides)
@@ -161,13 +161,13 @@ def test_qa_llm_happy_path(qa_ctx):
     report = (ctx.task_dir / "test_report.md").read_text("utf-8")
     assert "verdict: PASS" in report
     assert "coverage_estimate (LLM): 90.0%" in report
-    assert "coverage_threshold: 60%" in report
+    assert "coverage_threshold: 80%" in report
 
     cov = json.loads((ctx.task_dir / "coverage_report.json").read_text("utf-8"))
     assert cov["status"] == "PASS"
     assert cov["executed"] is False
     assert cov["line_coverage"] == pytest.approx(0.9)
-    assert cov["threshold"] == pytest.approx(0.6)
+    assert cov["threshold"] == pytest.approx(0.8)
     assert len(cov["test_files"]) == 1
 
     assert result.metrics["test_files"] == 1

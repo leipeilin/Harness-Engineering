@@ -197,7 +197,7 @@ def _green_payload(**overrides) -> dict[str, Any]:
         "highlights": [
             "实现 FR-01-hello 的 POST /api/v1/hello 端点",
             "代码三维评审全 PASS，安全五维全 PASS",
-            "QA 覆盖率 90%（阈值 60%）",
+            "QA 覆盖率 90%（阈值 80%）",
         ],
         "risks": [],
         "next_steps": [

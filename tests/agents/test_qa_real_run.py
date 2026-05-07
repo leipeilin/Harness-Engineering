@@ -190,7 +190,7 @@ def _payload(task_id: str, content: str, *, coverage_estimate: float = 0.9) -> d
             }
         ],
         "coverage_estimate": coverage_estimate,
-        "coverage_threshold": 0.6,
+        "coverage_threshold": 0.8,
         "missing_coverage": [],
     }
 
