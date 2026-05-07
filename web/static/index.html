@@ -409,6 +409,21 @@
     ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
     ::-webkit-scrollbar-thumb:hover { background: var(--text3); }
 
+    /* ── Utility ── */
+    .text-mono { font-family: var(--mono); }
+    .text-accent { color: var(--accent2); }
+    .text-muted { color: var(--text3); }
+    .text-green { color: var(--green); }
+    .text-red { color: var(--red); }
+    .text-purple { color: var(--purple); }
+    .text-sm { font-size: 11px; }
+    .text-xs { font-size: 10px; }
+    .label-cell { color: var(--text3); width: 120px; padding: 4px 0; }
+    .value-cell { padding: 4px 0; }
+    .center-placeholder { padding: 20px; text-align: center; color: var(--text3); font-size: 12px; }
+    .loading-block { padding: 40px; text-align: center; color: var(--text3); }
+    .tag-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text3); margin-bottom: 8px; }
+
     /* ── Mobile Toggle Button ── */
     .mobile-menu-btn {
       display: none;
@@ -466,11 +481,11 @@
         <button class="btn btn-ghost btn-sm" onclick="refreshTasks()" title="刷新">↻</button>
       </div>
       <div class="task-list" id="taskList">
-        <div style="padding: 20px; text-align: center; color: var(--text3); font-size: 12px;">加载中...</div>
+        <div class="center-placeholder">加载中...</div>
       </div>
       <!-- Submit Panel -->
       <div class="submit-panel">
-        <div style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text3); margin-bottom: 8px;">提交新任务</div>
+        <div class="tag-label">提交新任务</div>
         <textarea id="requirementInput" rows="4" placeholder="描述你的需求，例如：实现一个 REST API 服务，支持用户注册和登录..."></textarea>
         <div class="submit-actions">
           <button class="btn btn-primary" style="flex:1" onclick="submitTask()" id="submitBtn">
@@ -513,8 +528,9 @@
 const API = '';
 let currentTaskId = null;
 let currentTab = 'overview';
-let refreshInterval = null;
+let refreshInterval = null;  // 定时器句柄，用于取消轮询
 let sseSource = null;
+let _taskData = null;  // 当前任务详情数据（模块级，替代 window._taskData）
 
 // ── Utils ──
 function toast(msg, type = 'info') {
@@ -578,15 +594,17 @@ async function refreshTasks() {
     const tasks = await apiFetch('/api/tasks');
     renderTaskList(tasks);
     loadStats();
+    return tasks;  // 返回任务列表，避免调用方重复请求
   } catch(e) {
     toast('加载任务列表失败: ' + e.message, 'error');
+    return [];
   }
 }
 
 function renderTaskList(tasks) {
   const el = document.getElementById('taskList');
   if (!tasks.length) {
-    el.innerHTML = '<div style="padding: 20px; text-align: center; color: var(--text3); font-size: 12px;">暂无任务</div>';
+    el.innerHTML = '<div class="center-placeholder">暂无任务</div>';
     return;
   }
   el.innerHTML = tasks.map(t => `
@@ -621,7 +639,7 @@ async function selectTask(taskId) {
 
   document.getElementById('emptyState').style.display = 'none';
   document.getElementById('taskDetail').style.display = 'block';
-  document.getElementById('taskDetail').innerHTML = '<div style="padding:40px;text-align:center;color:var(--text3)"><div class="spinner"></div><div style="margin-top:12px">加载中...</div></div>';
+  document.getElementById('taskDetail').innerHTML = '<div class="loading-block"><div class="spinner"></div><div style="margin-top:12px">加载中...</div></div>';
 
   // 停止旧的 SSE
   if (sseSource) { sseSource.close(); sseSource = null; }
@@ -677,7 +695,7 @@ async function loadTaskDetail(taskId) {
       startSSE(taskId);
     }
   } catch(e) {
-    document.getElementById('taskDetail').innerHTML = `<div style="padding:40px;text-align:center;color:var(--red)">加载失败: ${escHtml(e.message)}</div>`;
+    document.getElementById('taskDetail').innerHTML = `<div class="loading-block text-red">加载失败: ${escHtml(e.message)}</div>`;
   }
 }
 
@@ -695,7 +713,7 @@ function renderTaskDetail(task, events, artifacts, llmCalls) {
       </div>
       <div class="task-actions">
         ${statusBadge(task.status)}
-        ${task.status === 'RUNNING' ? `<button class="btn btn-ghost btn-sm" onclick="loadTaskDetail('${task.id}')">↻ 刷新</button>` : ''}
+      ${task.status === 'RUNNING' ? `<button class="btn btn-ghost btn-sm" onclick="loadTaskDetail('${escHtml(task.id)}')">↻ 刷新</button>` : ''}
       </div>
     </div>
 
@@ -716,7 +734,7 @@ function renderTaskDetail(task, events, artifacts, llmCalls) {
       </div>
       <div class="stat-card">
         <div class="stat-label">总成本</div>
-        <div class="stat-value" style="font-size:18px">${formatUSD(totalCost)}</div>
+      <div class="stat-value" style="font-size:18px;">${formatUSD(totalCost)}</div>
       </div>
     </div>
 
@@ -733,13 +751,13 @@ function renderTaskDetail(task, events, artifacts, llmCalls) {
   `;
 
   document.getElementById('taskDetail').innerHTML = html;
-  // 保存数据供 tab 切换用
-  window._taskData = { task, events, artifacts, llmCalls };
+  // 保存数据供 tab 切换用（模块级变量，不污染 window）
+  _taskData = { task, events, artifacts, llmCalls };
 }
 
 function switchTab(tab) {
   currentTab = tab;
-  const d = window._taskData;
+  const d = _taskData;
   if (!d) return;
   // 通过 data-tab 属性精确匹配，避免依赖文本内容
   document.querySelectorAll('.tab').forEach(el => {
@@ -766,12 +784,12 @@ function renderOverview(task, events, llmCalls) {
     <div class="card">
       <div class="card-title">任务信息</div>
       <table style="width:100%">
-        <tr><td style="color:var(--text3);width:120px;padding:4px 0">状态</td><td>${statusBadge(task.status)}</td></tr>
-        <tr><td style="color:var(--text3);padding:4px 0">当前 Gate</td><td style="font-family:var(--mono);color:var(--accent2)">${task.current_gate}</td></tr>
-        <tr><td style="color:var(--text3);padding:4px 0">创建时间</td><td>${formatDate(task.created_at)}</td></tr>
-        <tr><td style="color:var(--text3);padding:4px 0">更新时间</td><td>${formatDate(task.updated_at)}</td></tr>
-        <tr><td style="color:var(--text3);padding:4px 0">预算</td><td>${formatUSD(budget)} ${ratio ? `<span style="color:var(--text3);font-size:11px">(已用 ${ratio}%)</span>` : ''}</td></tr>
-        <tr><td style="color:var(--text3);padding:4px 0">实际花费</td><td style="color:var(--green)">${formatUSD(totalCost)}</td></tr>
+        <tr><td class="label-cell">状态</td><td class="value-cell">${statusBadge(task.status)}</td></tr>
+        <tr><td class="label-cell">当前 Gate</td><td class="value-cell text-mono text-accent">${escHtml(task.current_gate)}</td></tr>
+        <tr><td class="label-cell">创建时间</td><td class="value-cell">${formatDate(task.created_at)}</td></tr>
+        <tr><td class="label-cell">更新时间</td><td class="value-cell">${formatDate(task.updated_at)}</td></tr>
+        <tr><td class="label-cell">预算</td><td class="value-cell">${formatUSD(budget)} ${ratio ? `<span class="text-muted text-sm">(已用 ${ratio}%)</span>` : ''}</td></tr>
+        <tr><td class="label-cell">实际花费</td><td class="value-cell text-green">${formatUSD(totalCost)}</td></tr>
       </table>
     </div>
 
@@ -783,8 +801,8 @@ function renderOverview(task, events, llmCalls) {
           <div class="event-row" style="grid-template-columns:40px 140px 120px 100px 1fr">
             <span class="event-seq">#${e.seq}</span>
             <span class="event-kind ${e.kind}">${e.kind}</span>
-            <span class="event-gate">${e.gate || '-'}</span>
-            <span class="event-agent">${e.agent || '-'}</span>
+            <span class="event-gate">${escHtml(e.gate || '-')}</span>
+            <span class="event-agent">${escHtml(e.agent || '-')}</span>
             <span class="event-time">${formatDate(e.created_at)}</span>
           </div>
         `).join('')}
@@ -799,7 +817,7 @@ function renderOverview(task, events, llmCalls) {
 }
 
 function renderEvents(events) {
-  if (!events.length) return '<div class="card" style="text-align:center;color:var(--text3)">暂无事件</div>';
+  if (!events.length) return '<div class="card center-placeholder">暂无事件</div>';
   return `
     <div class="card">
       <div class="card-title">事件流（共 ${events.length} 条）</div>
@@ -811,8 +829,8 @@ function renderEvents(events) {
           <div class="event-row">
             <span class="event-seq">${e.seq}</span>
             <span class="event-kind ${e.kind}">${e.kind}</span>
-            <span class="event-gate">${e.gate || '-'}</span>
-            <span class="event-agent">${e.agent || '-'}</span>
+            <span class="event-gate">${escHtml(e.gate || '-')}</span>
+            <span class="event-agent">${escHtml(e.agent || '-')}</span>
             <span class="event-time">${formatDate(e.created_at)}</span>
           </div>
         `).join('')}
@@ -822,18 +840,18 @@ function renderEvents(events) {
 }
 
 function renderArtifacts(artifacts, taskId) {
-  if (!artifacts.length) return '<div class="card" style="text-align:center;color:var(--text3)">暂无产物</div>';
+  if (!artifacts.length) return '<div class="card center-placeholder">暂无产物</div>';
   return `
     <div class="card">
       <div class="card-title">产物清单（共 ${artifacts.length} 个）</div>
       ${artifacts.map(a => `
-        <div class="artifact-item" onclick="viewArtifact('${taskId}', '${escHtml(a.path)}')">
+        <div class="artifact-item" onclick="viewArtifact('${escHtml(taskId)}', '${escHtml(a.path)}')">
           <div class="artifact-icon">${getFileIcon(a.path)}</div>
           <div class="artifact-info">
             <div class="artifact-path">${escHtml(a.path)}</div>
             <div class="artifact-meta">${a.size_bytes} bytes · ${a.hash.substring(0,12)}…</div>
           </div>
-          <div class="artifact-owner">${a.owner_agent}</div>
+          <div class="artifact-owner">${escHtml(a.owner_agent)}</div>
         </div>
       `).join('')}
     </div>
@@ -841,7 +859,7 @@ function renderArtifacts(artifacts, taskId) {
 }
 
 function renderLLMCalls(llmCalls) {
-  if (!llmCalls.length) return '<div class="card" style="text-align:center;color:var(--text3)">无 LLM 调用（Stub 模式）</div>';
+  if (!llmCalls.length) return '<div class="card center-placeholder">无 LLM 调用（Stub 模式）</div>';
 
   // 按 agent 汇总
   const byAgent = {};
@@ -862,11 +880,11 @@ function renderLLMCalls(llmCalls) {
           <tbody>
             ${Object.entries(byAgent).map(([agent, s]) => `
               <tr>
-                <td style="color:var(--purple)">${agent}</td>
+                <td class="text-purple">${escHtml(agent)}</td>
                 <td class="text-right mono">${s.calls}</td>
                 <td class="text-right mono">${s.tokens_in.toLocaleString()}</td>
                 <td class="text-right mono">${s.tokens_out.toLocaleString()}</td>
-                <td class="text-right mono" style="color:var(--green)">${formatUSD(s.usd)}</td>
+                <td class="text-right mono text-green">${formatUSD(s.usd)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -881,16 +899,16 @@ function renderLLMCalls(llmCalls) {
           <tbody>
             ${llmCalls.map((c, i) => `
               <tr>
-                <td class="mono" style="color:var(--text3)">${i+1}</td>
-                <td style="color:var(--purple)">${c.agent}</td>
-                <td class="mono" style="font-size:11px">${c.gate || '-'}</td>
-                <td class="mono" style="font-size:11px;color:var(--text3)">${c.model}</td>
+                <td class="mono text-muted">${i+1}</td>
+                <td class="text-purple">${escHtml(c.agent)}</td>
+                <td class="mono text-sm">${escHtml(c.gate || '-')}</td>
+                <td class="mono text-sm text-muted">${escHtml(c.model)}</td>
                 <td class="text-right mono">${c.tokens_in.toLocaleString()}</td>
                 <td class="text-right mono">${c.tokens_out.toLocaleString()}</td>
                 <td class="text-right ${c.cache_hit ? 'cache-hit' : 'cache-miss'}">${c.cache_hit ? '✓' : '—'}</td>
-                <td style="font-size:11px">${c.status}</td>
-                <td class="text-right mono" style="color:var(--green)">${formatUSD(c.usd)}</td>
-                <td class="text-right mono" style="color:var(--text3)">${c.duration_ms}</td>
+                <td style="font-size:11px">${escHtml(c.status)}</td>
+                <td class="text-right mono text-green">${formatUSD(c.usd)}</td>
+                <td class="text-right mono text-muted">${c.duration_ms}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -936,9 +954,8 @@ async function submitTask() {
     });
     toast('任务已提交，正在后台运行', 'success');
     document.getElementById('requirementInput').value = '';
-    await refreshTasks();
-    // 自动选中最新任务
-    const tasks = await apiFetch('/api/tasks');
+    // refreshTasks 已返回最新任务列表，直接使用，无需二次请求
+    const tasks = await refreshTasks();
     if (tasks.length > 0) {
       setTimeout(() => selectTask(tasks[0].id), 500);
     }
@@ -953,7 +970,7 @@ async function submitTask() {
 // ── SSE ──
 function startSSE(taskId) {
   if (sseSource) { sseSource.close(); }
-  sseSource = new EventSource(`${API}/api/tasks/${taskId}/stream`);
+  sseSource = new EventSource(`${API}/api/tasks/${encodeURIComponent(taskId)}/stream`);
   sseSource.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.type === 'ping') return;
@@ -976,8 +993,21 @@ function startSSE(taskId) {
 // ── Init ──
 async function init() {
   await refreshTasks();
-  // 定时刷新任务列表和统计（不重建详情页，避免与 SSE 双重刷新）
-  setInterval(async () => {
+  startPolling();
+
+  // 页面隐藏时暂停轮询，恢复时重启，节省资源
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopPolling();
+    } else {
+      startPolling();
+    }
+  });
+}
+
+function startPolling() {
+  if (refreshInterval) return;  // 已在运行，避免重复启动
+  refreshInterval = setInterval(async () => {
     await refreshTasks();
     // 仅当当前任务不在 SSE 监听中时才轮询详情（避免与 SSE 双重触发）
     if (currentTaskId && !sseSource) {
@@ -987,6 +1017,13 @@ async function init() {
       }
     }
   }, 8000);
+}
+
+function stopPolling() {
+  if (refreshInterval) {
+    clearInterval(refreshInterval);
+    refreshInterval = null;
+  }
 }
 
 // 键盘快捷键
