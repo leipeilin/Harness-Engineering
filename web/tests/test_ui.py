@@ -201,12 +201,6 @@ async def test_submit_empty_requirement(page: Page):
 @pytest.mark.asyncio
 async def test_submit_task_via_api(page: Page):
     """通过 API 提交任务并验证响应。"""
-    response = await page.request.post(
-        f"{BASE_URL}/api/tasks",
-        data={"requirement": "测试需求：实现一个简单的 hello world 函数"},
-        headers={"Content-Type": "application/json"},
-    )
-    # 注意：直接用 JSON body
     import json
     response = await page.request.post(
         f"{BASE_URL}/api/tasks",

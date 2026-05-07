@@ -409,10 +409,32 @@
     ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
     ::-webkit-scrollbar-thumb:hover { background: var(--text3); }
 
+    /* ── Mobile Toggle Button ── */
+    .mobile-menu-btn {
+      display: none;
+      background: transparent;
+      border: 1px solid var(--border2);
+      color: var(--text2);
+      border-radius: var(--radius-sm);
+      padding: 4px 10px;
+      cursor: pointer;
+      font-size: 16px;
+      line-height: 1;
+    }
+
     /* ── Responsive ── */
     @media (max-width: 768px) {
-      .main { grid-template-columns: 1fr; }
-      .sidebar { display: none; }
+      .main { grid-template-columns: 1fr; position: relative; }
+      .sidebar {
+        position: absolute;
+        top: 0; left: 0; bottom: 0;
+        width: 300px;
+        z-index: 50;
+        transform: translateX(-100%);
+        transition: transform 0.25s ease;
+      }
+      .sidebar.open { transform: translateX(0); box-shadow: 4px 0 24px rgba(0,0,0,0.5); }
+      .mobile-menu-btn { display: inline-flex; align-items: center; }
       .stats-grid { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
@@ -421,6 +443,7 @@
 <div class="app" id="app">
   <!-- Header -->
   <header>
+    <button class="mobile-menu-btn" id="mobileMenuBtn" onclick="toggleSidebar()" title="菜单">☰</button>
     <div class="logo">
       <div class="logo-icon">⚙</div>
       <span>Harness Engineering</span>
@@ -567,7 +590,7 @@ function renderTaskList(tasks) {
     return;
   }
   el.innerHTML = tasks.map(t => `
-    <div class="task-item ${t.id === currentTaskId ? 'active' : ''}" onclick="selectTask('${t.id}')">
+    <div class="task-item ${t.id === currentTaskId ? 'active' : ''}" data-task-id="${escHtml(t.id)}" onclick="selectTask('${escHtml(t.id)}')">
       <div class="task-item-title">${escHtml(t.title || t.id)}</div>
       <div class="task-item-meta">
         ${statusBadge(t.status)}
@@ -581,14 +604,19 @@ function escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
+// ── Sidebar Toggle (Mobile) ──
+function toggleSidebar() {
+  document.querySelector('.sidebar').classList.toggle('open');
+}
+
 // ── Select Task ──
 async function selectTask(taskId) {
   currentTaskId = taskId;
   currentTab = 'overview';
 
-  // 更新侧边栏高亮
+  // 更新侧边栏高亮：通过 data-task-id 属性精确匹配，避免子串误判
   document.querySelectorAll('.task-item').forEach(el => {
-    el.classList.toggle('active', el.onclick.toString().includes(taskId));
+    el.classList.toggle('active', el.dataset.taskId === taskId);
   });
 
   document.getElementById('emptyState').style.display = 'none';
@@ -597,6 +625,9 @@ async function selectTask(taskId) {
 
   // 停止旧的 SSE
   if (sseSource) { sseSource.close(); sseSource = null; }
+
+  // 移动端选中任务后自动收起侧边栏
+  document.querySelector('.sidebar').classList.remove('open');
 
   await loadTaskDetail(taskId);
 }
@@ -690,10 +721,10 @@ function renderTaskDetail(task, events, artifacts, llmCalls) {
     </div>
 
     <div class="tabs">
-      <div class="tab ${currentTab==='overview'?'active':''}" onclick="switchTab('overview')">概览</div>
-      <div class="tab ${currentTab==='events'?'active':''}" onclick="switchTab('events')">事件流 <span style="color:var(--text3);font-size:11px">(${events.length})</span></div>
-      <div class="tab ${currentTab==='artifacts'?'active':''}" onclick="switchTab('artifacts')">产物 <span style="color:var(--text3);font-size:11px">(${artifacts.length})</span></div>
-      <div class="tab ${currentTab==='llm'?'active':''}" onclick="switchTab('llm')">LLM 调用 <span style="color:var(--text3);font-size:11px">(${llmCalls.length})</span></div>
+      <div class="tab ${currentTab==='overview'?'active':''}" data-tab="overview" onclick="switchTab('overview')">概览</div>
+      <div class="tab ${currentTab==='events'?'active':''}" data-tab="events" onclick="switchTab('events')">事件流 <span style="color:var(--text3);font-size:11px">(${events.length})</span></div>
+      <div class="tab ${currentTab==='artifacts'?'active':''}" data-tab="artifacts" onclick="switchTab('artifacts')">产物 <span style="color:var(--text3);font-size:11px">(${artifacts.length})</span></div>
+      <div class="tab ${currentTab==='llm'?'active':''}" data-tab="llm" onclick="switchTab('llm')">LLM 调用 <span style="color:var(--text3);font-size:11px">(${llmCalls.length})</span></div>
     </div>
 
     <div id="tabContent">
@@ -710,10 +741,9 @@ function switchTab(tab) {
   currentTab = tab;
   const d = window._taskData;
   if (!d) return;
+  // 通过 data-tab 属性精确匹配，避免依赖文本内容
   document.querySelectorAll('.tab').forEach(el => {
-    el.classList.toggle('active', el.textContent.trim().startsWith(
-      {overview:'概览', events:'事件流', artifacts:'产物', llm:'LLM'}[tab]
-    ));
+    el.classList.toggle('active', el.dataset.tab === tab);
   });
   document.getElementById('tabContent').innerHTML = renderTab(tab, d.task, d.events, d.artifacts, d.llmCalls);
 }
@@ -946,13 +976,13 @@ function startSSE(taskId) {
 // ── Init ──
 async function init() {
   await refreshTasks();
-  // 定时刷新（只刷新运行中的任务）
+  // 定时刷新任务列表和统计（不重建详情页，避免与 SSE 双重刷新）
   setInterval(async () => {
     await refreshTasks();
-    if (currentTaskId) {
+    // 仅当当前任务不在 SSE 监听中时才轮询详情（避免与 SSE 双重触发）
+    if (currentTaskId && !sseSource) {
       const task = await apiFetch(`/api/tasks/${currentTaskId}`).catch(() => null);
       if (task && task.status === 'RUNNING') {
-        // 只更新 Gate 进度和统计，不重建整个详情页
         await loadTaskDetail(currentTaskId);
       }
     }

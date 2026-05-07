@@ -54,9 +54,14 @@ app = FastAPI(
     version="1.0.0",
 )
 
+# 从环境变量读取允许的来源，默认仅允许本地开发地址
+_cors_origins = os.environ.get(
+    "CORS_ALLOW_ORIGINS", "http://localhost:8080,http://127.0.0.1:8080"
+).split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -195,11 +200,14 @@ async def submit_task(req: TaskSubmitRequest, background_tasks: BackgroundTasks)
 
 async def _run_task_background(tmp_path: str):
     """后台异步运行任务。"""
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     task_id = None
     try:
         # 在线程池中运行同步的 Orchestrator
         task_id = await loop.run_in_executor(None, _run_orchestrator, tmp_path)
+        # 任务正常完成，广播 done 消息
+        if task_id:
+            await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
     except Exception as e:
         if task_id:
             await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
@@ -208,6 +216,12 @@ async def _run_task_background(tmp_path: str):
             Path(tmp_path).unlink(missing_ok=True)
         except Exception:
             pass
+        # 清理已完成任务的运行状态，防止内存泄漏
+        if task_id:
+            _running_tasks.pop(task_id, None)
+            # 清理空的订阅者列表
+            if task_id in _sse_subscribers and not _sse_subscribers[task_id]:
+                del _sse_subscribers[task_id]
 
 
 def _run_orchestrator(tmp_path: str) -> str:
