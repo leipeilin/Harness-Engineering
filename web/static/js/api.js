@@ -19,18 +19,30 @@ async function apiFetch(url, opts = {}) {
 }
 
 /**
- * 加载全局统计并更新 Header
+ * 加载全局统计并同步更新首页和任务页两个 Header
  */
 async function loadStats() {
   try {
     const s = await apiFetch('/api/stats');
-    document.getElementById('statDone').textContent    = s.done;
-    document.getElementById('statRunning').textContent = s.running;
-    document.getElementById('statFailed').textContent  = s.failed;
-    document.getElementById('statCost').textContent    = parseFloat(s.total_cost_usd || 0).toFixed(4);
+    const cost = parseFloat(s.total_cost_usd || 0).toFixed(4);
+    // 首页 Header
+    _setTextIfExists('statDone',    s.done);
+    _setTextIfExists('statRunning', s.running);
+    _setTextIfExists('statFailed',  s.failed);
+    _setTextIfExists('statCost',    cost);
+    // 任务页 Header
+    _setTextIfExists('statDone2',    s.done);
+    _setTextIfExists('statRunning2', s.running);
+    _setTextIfExists('statFailed2',  s.failed);
+    _setTextIfExists('statCost2',    cost);
   } catch (_) {
-    // 统计加载失败静默处理，不影响主流程
+    // 统计加载失败静默处理
   }
+}
+
+function _setTextIfExists(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val;
 }
 
 /**

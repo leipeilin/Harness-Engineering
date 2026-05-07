@@ -1,30 +1,59 @@
 /**
  * app.js — 应用入口
- * 负责初始化、轮询管理和全局键盘事件绑定
+ * 负责初始化、视图切换、轮询管理和全局键盘事件绑定
  */
 
-// ── 应用状态（模块级，避免污染 window） ──
-let currentTaskId  = null;   // 当前选中的任务 ID
-let currentTab     = 'overview'; // 当前激活的 Tab
-let refreshInterval = null;  // 轮询定时器句柄
-let sseSource      = null;   // 当前 SSE 连接
-let _taskData      = null;   // 当前任务详情数据缓存
-let _currentArtifact = null; // 当前预览的产物
+// ── 应用状态 ──
+let currentTaskId    = null;
+let currentTab       = 'overview';
+let refreshInterval  = null;
+let sseSource        = null;
+let _taskData        = null;
+let _currentArtifact = null;
 
-// ── 轮询管理 ──
+// ── 当前视图：'home' | 'tasks' ──
+let _currentView = 'home';
+
+// ═══════════════════════════════════════════════════════════
+// 视图切换
+// ═══════════════════════════════════════════════════════════
 
 /**
- * 启动定时轮询
- * 若已在运行则跳过，避免重复启动
+ * 切换到首页视图
  */
+function showHome() {
+  _currentView = 'home';
+  document.getElementById('viewHome').style.display = 'flex';
+  document.getElementById('viewTasks').style.display = 'none';
+  // 聚焦输入框
+  setTimeout(() => {
+    const ta = document.getElementById('requirementInput');
+    if (ta) ta.focus();
+  }, 50);
+}
+
+/**
+ * 切换到历史任务视图
+ */
+function showTasks() {
+  _currentView = 'tasks';
+  document.getElementById('viewHome').style.display = 'none';
+  document.getElementById('viewTasks').style.display = 'flex';
+  // 进入任务视图时刷新列表
+  refreshTasks();
+}
+
+// ═══════════════════════════════════════════════════════════
+// 轮询管理
+// ═══════════════════════════════════════════════════════════
+
 function startPolling() {
   if (refreshInterval) return;
   refreshInterval = setInterval(async () => {
     await refreshTasks();
-    // 有 SSE 连接或正在加载时，不触发轮询详情，避免与 SSE 并发
+    // 有 SSE 连接或正在加载时，不触发轮询详情
     if (currentTaskId && !sseSource && !_loadingTaskId) {
       const task = await apiFetch(`/api/tasks/${currentTaskId}`).catch(() => null);
-      // 仅 RUNNING 状态才需要轮询刷新详情（DONE/FAILED 状态无需轮询）
       if (task && task.status === 'RUNNING') {
         await loadTaskDetail(currentTaskId);
       }
@@ -32,9 +61,6 @@ function startPolling() {
   }, POLL_INTERVAL);
 }
 
-/**
- * 停止定时轮询
- */
 function stopPolling() {
   if (refreshInterval) {
     clearInterval(refreshInterval);
@@ -42,26 +68,24 @@ function stopPolling() {
   }
 }
 
-// ── 初始化 ──
+// ═══════════════════════════════════════════════════════════
+// 初始化
+// ═══════════════════════════════════════════════════════════
 
-/**
- * 应用入口，页面加载完成后执行
- */
 async function init() {
-  await refreshTasks();
+  // 首次加载统计数据（首页 Header 展示）
+  await loadStats();
   startPolling();
 
-  // 页面隐藏时暂停轮询，恢复时重启，节省后台资源
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      stopPolling();
-    } else {
-      startPolling();
-    }
+    if (document.hidden) stopPolling();
+    else startPolling();
   });
 }
 
-// ── 全局键盘快捷键 ──
+// ═══════════════════════════════════════════════════════════
+// 全局键盘快捷键
+// ═══════════════════════════════════════════════════════════
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeCodeModal();
@@ -69,6 +93,28 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Enter' && e.ctrlKey) submitTask();
 });
+
+// ═══════════════════════════════════════════════════════════
+// 首页输入框辅助函数
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * 自动撑高 textarea
+ */
+function autoResizeTextarea(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 280) + 'px';
+}
+
+/**
+ * Ctrl+Enter 提交
+ */
+function handleHeroKeydown(e) {
+  if (e.key === 'Enter' && e.ctrlKey) {
+    e.preventDefault();
+    submitTask();
+  }
+}
 
 // 启动应用
 init();

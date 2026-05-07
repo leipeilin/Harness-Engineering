@@ -118,9 +118,14 @@ async function submitTask() {
     });
     toast('✅ 任务已提交，正在后台运行', 'success');
     document.getElementById('requirementInput').value = '';
+    // 重置输入框高度
+    const ta = document.getElementById('requirementInput');
+    if (ta) { ta.style.height = 'auto'; }
+    // 跳转到任务视图
+    showTasks();
     const tasks = await refreshTasks();
     if (tasks.length > 0) {
-      setTimeout(() => selectTask(tasks[0].id), 500);
+      setTimeout(() => selectTask(tasks[0].id), 300);
     }
   } catch (e) {
     toast('提交失败: ' + e.message, 'error');
