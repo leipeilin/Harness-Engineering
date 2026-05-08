@@ -18,3 +18,4 @@ forbidden:
   - "读取 LLM 密钥 / 外部网络"
 write_scope:
   - "artifacts/<task_id>/taskcard.json"
+  - "artifacts/<task_id>/clarification_request.json"

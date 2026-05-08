@@ -23,6 +23,7 @@ Phase 2g 自愈回路策略（方案 A+Y+P+N）：
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import sys
 from dataclasses import dataclass, field
@@ -706,7 +707,6 @@ class Orchestrator:
 
         # —— needs_clarification：Planner 需要用户澄清，暂停流水线 ——
         if result.status == "needs_clarification":
-            import json as _json
             questions_raw = ""
             # 从落盘的 clarification_request.json 读取问题列表
             try:

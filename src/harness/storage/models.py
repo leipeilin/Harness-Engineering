@@ -24,7 +24,7 @@ class Task(SQLModel, table=True):
     id: str = Field(primary_key=True, index=True)
     title: str = ""
     requirement: str = ""
-    status: str = Field(default="RUNNING", index=True)  # RUNNING/DONE/FAILED/STALE/CLARIFYING
+    status: str = Field(default="RUNNING", index=True)  # RUNNING/DONE/FAILED/CLARIFYING
     current_gate: str = Field(default="G0_Intake", index=True)
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)

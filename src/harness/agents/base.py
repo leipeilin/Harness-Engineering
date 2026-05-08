@@ -85,7 +85,7 @@ class BaseAgent(ABC):
                 f"task_dir={ctx.task_dir}）"
             )
 
-    def post_run(self, ctx: AgentContext, written: list[ArtifactRef]) -> None:
+    def post_run(self, ctx: AgentContext, written: list[ArtifactRef], status: str = "ok") -> None:
         scope = self.contract.get("write_scope") or self.contract.get("must_write") or []
         # 把 write_scope 里的 '<task_id>' 占位具象化；顺便去掉可能的 artifacts/<task_id>/ 前缀
         concrete_scope: list[str] = []
@@ -106,8 +106,9 @@ class BaseAgent(ABC):
             )
 
         # 对 must_write 做弱断言：实际产出至少匹配任一 must_write glob
+        # needs_clarification 状态下跳过此校验（Planner 写的是 clarification_request.json）
         must_write = self.contract.get("must_write") or []
-        if must_write and written:
+        if must_write and written and status != "needs_clarification":
             concrete_must: list[str] = []
             for pat in must_write:
                 pat_rel = pat.replace("<task_id>", ctx.task_id)
@@ -196,7 +197,7 @@ class BaseAgent(ABC):
                 result = self._act(msg, ctx)
         else:
             result = self._act(msg, ctx)
-        self.post_run(ctx, result.artifacts)
+        self.post_run(ctx, result.artifacts, result.status)
         return result
 
     # ── 工具方法（供子类使用） ──────────────────────────────
