@@ -40,7 +40,7 @@ AgentName = Literal[
 ]
 
 Verdict = Literal["PASS", "FAIL", "NEEDS_CHANGES"]
-Status = Literal["ok", "fail"]
+Status = Literal["ok", "fail", "needs_clarification"]
 
 
 # ─────────────────────────────────────────────────────────────
