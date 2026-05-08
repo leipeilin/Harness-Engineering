@@ -26,7 +26,7 @@ def _build_url(path: Path | str | None) -> str:
 
 
 def init_db(path: Path | str | None = None) -> None:
-    """建库 + 建表；幂等。"""
+    """建库 + 建表；幂等。新增列时自动执行 ALTER TABLE 迁移。"""
     global _engine, _current_url
     url = _build_url(path)
     if url.startswith("sqlite:///"):
@@ -35,6 +35,28 @@ def init_db(path: Path | str | None = None) -> None:
     _engine = create_engine(url, echo=False, connect_args={"check_same_thread": False})
     _current_url = url
     SQLModel.metadata.create_all(_engine)
+    _migrate(_engine)
+
+
+def _migrate(engine) -> None:
+    """检测并补充 tasks 表中缺失的列（SQLite 不支持 IF NOT EXISTS，需手动判断）。"""
+    _pending_columns = [
+        ("tasks", "clarification_questions", "TEXT"),
+        ("tasks", "clarification_answer",    "TEXT"),
+    ]
+    with engine.connect() as conn:
+        for table, col, col_type in _pending_columns:
+            result = conn.execute(
+                __import__("sqlalchemy").text(f"PRAGMA table_info({table})")
+            )
+            existing = {row[1] for row in result}
+            if col not in existing:
+                conn.execute(
+                    __import__("sqlalchemy").text(
+                        f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"
+                    )
+                )
+                conn.commit()
 
 
 def get_engine():
