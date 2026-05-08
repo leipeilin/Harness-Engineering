@@ -247,7 +247,16 @@ async def _run_task_background(tmp_path: str, task_id: str):
     loop = asyncio.get_running_loop()
     try:
         await loop.run_in_executor(None, _run_orchestrator, tmp_path, task_id)
-        await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
+        # 检查任务最终状态：CLARIFYING 需要用户澄清，不能当作 done 处理
+        task = repo.get_task(task_id)
+        if task and task.status == "CLARIFYING":
+            await _broadcast_sse(task_id, {
+                "type": "status",
+                "status": "CLARIFYING",
+                "current_gate": task.current_gate,
+            })
+        else:
+            await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
     except Exception as e:
         await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
     finally:

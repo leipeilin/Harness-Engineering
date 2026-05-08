@@ -90,6 +90,9 @@ class RunOutcome:
       已在实现内部调过 ``_fail``。调用方应直接 return。
     - ``approvable_fail``：批准类 Agent 给了 verdict=FAIL，或 status='fail'，
       值得路由到 Debugger 试一次。调用方负责把 reason / reason_chain 交给 Debugger。
+    - ``clarifying``：Planner 需要用户澄清，流水线暂停等待用户通过
+      ``/api/tasks/{task_id}/clarify`` 提交答复。调用方应直接 return，
+      任务状态已由 repo 设置为 CLARIFYING。
     """
 
     kind: str  # "ok" | "fatal" | "approvable_fail"

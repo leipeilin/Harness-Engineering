@@ -19,11 +19,18 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import typer
 from rich.console import Console
+
+
+class RunMode(str, Enum):
+    """任务报告运行模式。"""
+    stub = "stub"
+    real = "real"
 from rich.table import Table
 
 from harness.orchestrator import Orchestrator, OrchestratorError
@@ -457,7 +464,7 @@ def task_reset_local() -> None:
 def task_report(
     task_id: str = typer.Argument(..., help="任务 ID"),
     output: Path = typer.Option(None, "--output", "-o", help="写入路径；默认打印到 stdout"),
-    mode: str = typer.Option(None, "--mode", help="在报告中标注运行模式", choices=["stub", "real"]),
+    mode: Optional[RunMode] = typer.Option(None, "--mode", help="在报告中标注运行模式（stub/real）"),
     include_artifacts: bool = typer.Option(False, "--include-artifacts", help="内联展示artifact内容"),
     enable_tracing: bool = typer.Option(True, "--tracing/--no-tracing", help="启用OpenTelemetry追踪"),
 ) -> None:
