@@ -196,20 +196,22 @@ async def get_task(task_id: str):
 
 @app.post("/api/tasks", response_model=dict)
 async def submit_task(req: TaskSubmitRequest, background_tasks: BackgroundTasks):
-    """提交新任务（异步后台运行）。"""
+    """提交新任务（同步创建任务记录，异步后台执行流水线）。"""
     if not req.requirement.strip():
         raise HTTPException(status_code=400, detail="需求内容不能为空")
 
-    # 写入临时文件
+    # 同步创建任务记录，立即获得 task_id（前端可立刻订阅 SSE）
+    task_id = _create_task_record(req.requirement)
+
+    # 写入临时文件，后台执行流水线
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".txt", delete=False, encoding="utf-8"
     ) as f:
         f.write(req.requirement)
         tmp_path = f.name
 
-    # 在后台运行任务
-    background_tasks.add_task(_run_task_background, tmp_path)
-    return {"message": "任务已提交，正在后台运行", "status": "submitted"}
+    background_tasks.add_task(_run_task_background, tmp_path, task_id)
+    return {"message": "任务已提交，正在后台运行", "status": "submitted", "task_id": task_id}
 
 
 @app.post("/api/tasks/{task_id}/clarify", response_model=dict)
@@ -231,30 +233,31 @@ async def clarify_task(task_id: str, req: ClarifyRequest, background_tasks: Back
     return {"message": "澄清答复已收到，任务正在恢复执行", "status": "resuming"}
 
 
-async def _run_task_background(tmp_path: str):
-    """后台异步运行任务。"""
+def _create_task_record(requirement: str) -> str:
+    """同步创建任务记录，返回 task_id（在主线程中执行，不阻塞事件循环）。"""
+    from harness.orchestrator import Orchestrator
+    orch = Orchestrator()
+    orch._ensure_loaded()
+    task_id = orch.submit(requirement)
+    return task_id
+
+
+async def _run_task_background(tmp_path: str, task_id: str):
+    """后台异步运行任务（task_id 已由 submit_task 同步创建）。"""
     loop = asyncio.get_running_loop()
-    task_id = None
     try:
-        # 在线程池中运行同步的 Orchestrator
-        task_id = await loop.run_in_executor(None, _run_orchestrator, tmp_path)
-        # 任务正常完成，广播 done 消息
-        if task_id:
-            await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
+        await loop.run_in_executor(None, _run_orchestrator, tmp_path, task_id)
+        await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
     except Exception as e:
-        if task_id:
-            await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
+        await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
     finally:
         try:
             Path(tmp_path).unlink(missing_ok=True)
         except Exception:
             pass
-        # 清理已完成任务的运行状态，防止内存泄漏
-        if task_id:
-            _running_tasks.pop(task_id, None)
-            # 清理空的订阅者列表
-            if task_id in _sse_subscribers and not _sse_subscribers[task_id]:
-                del _sse_subscribers[task_id]
+        _running_tasks.pop(task_id, None)
+        if task_id in _sse_subscribers and not _sse_subscribers[task_id]:
+            del _sse_subscribers[task_id]
 
 
 async def _resume_after_clarification(task_id: str, answer: str):
@@ -286,22 +289,24 @@ def _do_resume_clarification(task_id: str, answer: str) -> None:
         raise
 
 
-def _run_orchestrator(tmp_path: str) -> str:
-    """同步运行 Orchestrator（在线程池中执行）。"""
+def _run_orchestrator(tmp_path: str, task_id: str) -> None:
+    """同步运行 Orchestrator（在线程池中执行，task_id 已预先创建）。"""
     from harness.orchestrator import Orchestrator
 
-    text = Path(tmp_path).read_text(encoding="utf-8")
     orch = Orchestrator()
     orch.bootstrap()
-    task_id = orch.submit(text)
     _running_tasks[task_id] = "running"
     try:
         orch.run_to_end(task_id)
         _running_tasks[task_id] = "done"
-    except Exception as e:
+    except Exception:
         _running_tasks[task_id] = "failed"
         raise
-    return task_id
+    finally:
+        try:
+            Path(tmp_path).unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 @app.get("/api/tasks/{task_id}/events", response_model=list[EventResponse])

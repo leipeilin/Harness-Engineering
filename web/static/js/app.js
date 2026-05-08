@@ -25,11 +25,13 @@ function showHome() {
   _currentView = 'home';
   document.getElementById('viewHome').style.display = 'flex';
   document.getElementById('viewTasks').style.display = 'none';
-  // 聚焦输入框
-  setTimeout(() => {
-    const ta = document.getElementById('requirementInput');
-    if (ta) ta.focus();
-  }, 50);
+  // 仅在 idle 状态（无正在执行的任务）时聚焦输入框
+  if (!_homeTaskId) {
+    setTimeout(() => {
+      const ta = document.getElementById('requirementInput');
+      if (ta) ta.focus();
+    }, 50);
+  }
 }
 
 /**

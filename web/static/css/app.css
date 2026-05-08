@@ -1487,6 +1487,187 @@ tbody tr:hover td { background: var(--bg3); }
 .tasks-empty-state .empty-title { font-size: 16px; font-weight: 600; color: var(--text2); }
 .tasks-empty-state .empty-desc  { font-size: 13px; color: var(--text3); }
 
+/* ═══════════════════════════════════════════════════════════
+   Home Task Panel（首页任务执行状态面板）
+   ═══════════════════════════════════════════════════════════ */
+.home-task-panel {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 0 24px 48px;
+  animation: fadeInUp 0.3s ease;
+}
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── 通用 header ── */
+.htp-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.htp-header-text { flex: 1; min-width: 0; }
+.htp-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 3px;
+}
+.htp-sub { font-size: 13px; color: var(--text3); }
+.htp-task-id {
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--text4);
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  border-radius: var(--r-xs);
+  padding: 3px 8px;
+  flex-shrink: 0;
+}
+
+/* ── running 状态 ── */
+.htp-running {
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: var(--r-lg);
+  padding: 24px;
+}
+.htp-spinner {
+  width: 32px; height: 32px;
+  border: 3px solid var(--border2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── Gate 进度条（首页版） ── */
+.htp-pipeline { margin-bottom: 20px; }
+.htp-gate-track {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  overflow-x: auto;
+  padding: 4px 0;
+}
+.htp-gate-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.htp-gate-circle {
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700;
+  border: 2px solid var(--border2);
+  background: var(--bg3);
+  color: var(--text4);
+  transition: all 0.2s;
+}
+.htp-gate-label { font-size: 10px; color: var(--text4); white-space: nowrap; }
+.htp-gate-node.done .htp-gate-circle  { background: var(--green-dim); border-color: var(--green); color: var(--green); }
+.htp-gate-node.active .htp-gate-circle { background: var(--accent-glow); border-color: var(--accent); color: var(--accent); animation: pulse-ring 1.2s ease-in-out infinite; }
+.htp-gate-node.clarifying .htp-gate-circle { background: var(--yellow-dim); border-color: var(--yellow); color: var(--yellow); }
+.htp-gate-node.failed .htp-gate-circle { background: var(--red-dim); border-color: var(--red); color: var(--red); }
+.htp-gate-node.done .htp-gate-label,
+.htp-gate-node.active .htp-gate-label { color: var(--text2); }
+@keyframes pulse-ring { 0%,100% { box-shadow: 0 0 0 0 var(--accent-glow); } 50% { box-shadow: 0 0 0 5px transparent; } }
+.htp-gate-line {
+  flex: 1; height: 2px;
+  background: var(--border2);
+  min-width: 12px; max-width: 40px;
+  transition: background 0.3s;
+}
+.htp-gate-line.done { background: var(--green); }
+
+/* ── 实时日志 ── */
+.htp-log-wrap {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+.htp-log-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text4);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg4);
+}
+.htp-log {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+.htp-log-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px;
+  font-size: 12px;
+  font-family: var(--mono);
+  color: var(--text3);
+  border-bottom: 1px solid transparent;
+  transition: background 0.1s;
+}
+.htp-log-line:hover { background: var(--bg4); }
+.htp-log-kind {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  background: var(--bg4);
+  border: 1px solid var(--border2);
+  color: var(--text4);
+  flex-shrink: 0;
+}
+.htp-log-kind.log-gate   { color: var(--accent2); border-color: rgba(129,140,248,0.3); background: rgba(99,102,241,0.08); }
+.htp-log-kind.log-agent  { color: var(--green);   border-color: rgba(34,197,94,0.3);  background: var(--green-dim); }
+.htp-log-kind.log-final  { color: var(--yellow);  border-color: rgba(245,158,11,0.3); background: var(--yellow-dim); }
+.htp-log-kind.log-clarify{ color: var(--yellow);  border-color: rgba(245,158,11,0.3); background: var(--yellow-dim); }
+.htp-log-gate  { color: var(--accent3); }
+.htp-log-agent { color: var(--text2); }
+
+/* ── clarifying 状态 ── */
+.htp-clarifying {
+  background: var(--bg2);
+  border: 1.5px solid var(--yellow);
+  border-radius: var(--r-lg);
+  padding: 24px;
+  box-shadow: 0 0 32px rgba(245,158,11,0.07);
+}
+.htp-icon { font-size: 32px; flex-shrink: 0; line-height: 1; }
+.htp-questions { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+.htp-clarify-input-wrap { display: flex; flex-direction: column; gap: 10px; }
+
+/* ── done 状态 ── */
+.htp-done, .htp-failed {
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: var(--r-lg);
+  padding: 40px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.htp-done { border-color: rgba(34,197,94,0.3); }
+.htp-failed { border-color: rgba(239,68,68,0.3); }
+.htp-done-icon { font-size: 48px; line-height: 1; }
+.htp-done-title { font-size: 18px; font-weight: 700; color: var(--text); }
+.htp-done-sub { font-size: 13px; color: var(--text3); }
+.htp-done-actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+
 /* ── 响应式 ── */
 @media (max-width: 768px) {
   .hero-title { font-size: 28px; }
@@ -1505,4 +1686,6 @@ tbody tr:hover td { background: var(--bg3); }
     transition: transform 0.25s ease;
   }
   .tasks-main .sidebar.open { transform: translateX(0); box-shadow: 4px 0 32px rgba(0,0,0,0.6); }
+  .home-task-panel { padding: 0 16px 32px; }
+  .htp-gate-track { gap: 0; }
 }

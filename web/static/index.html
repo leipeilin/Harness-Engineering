@@ -84,56 +84,96 @@
       </div>
     </div>
 
-    <!-- Gate 流水线预览 -->
-    <div class="hero-pipeline">
+    <!-- Gate 流水线预览（idle 状态显示） -->
+    <div class="hero-pipeline" id="heroPipelineStatic">
       <div class="hero-pipeline-label">9-Gate 流水线</div>
       <div class="hero-pipeline-track">
-        <div class="hero-gate-node">
-          <div class="hero-gate-dot">G0</div>
-          <div class="hero-gate-name">Intake</div>
-        </div>
+        <div class="hero-gate-node"><div class="hero-gate-dot">G0</div><div class="hero-gate-name">Intake</div></div>
         <div class="hero-gate-line"></div>
-        <div class="hero-gate-node">
-          <div class="hero-gate-dot">G1</div>
-          <div class="hero-gate-name">Plan</div>
-        </div>
+        <div class="hero-gate-node"><div class="hero-gate-dot">G1</div><div class="hero-gate-name">Plan</div></div>
         <div class="hero-gate-line"></div>
-        <div class="hero-gate-node">
-          <div class="hero-gate-dot">G2</div>
-          <div class="hero-gate-name">Arch</div>
-        </div>
+        <div class="hero-gate-node"><div class="hero-gate-dot">G2</div><div class="hero-gate-name">Arch</div></div>
         <div class="hero-gate-line"></div>
-        <div class="hero-gate-node">
-          <div class="hero-gate-dot">G3</div>
-          <div class="hero-gate-name">Gen</div>
-        </div>
+        <div class="hero-gate-node"><div class="hero-gate-dot">G3</div><div class="hero-gate-name">Gen</div></div>
         <div class="hero-gate-line"></div>
-        <div class="hero-gate-node">
-          <div class="hero-gate-dot">G4</div>
-          <div class="hero-gate-name">Review</div>
-        </div>
+        <div class="hero-gate-node"><div class="hero-gate-dot">G4</div><div class="hero-gate-name">Review</div></div>
         <div class="hero-gate-line"></div>
-        <div class="hero-gate-node">
-          <div class="hero-gate-dot">G5</div>
-          <div class="hero-gate-name">Security</div>
-        </div>
+        <div class="hero-gate-node"><div class="hero-gate-dot">G5</div><div class="hero-gate-name">Security</div></div>
         <div class="hero-gate-line"></div>
-        <div class="hero-gate-node">
-          <div class="hero-gate-dot">G6</div>
-          <div class="hero-gate-name">QA</div>
-        </div>
+        <div class="hero-gate-node"><div class="hero-gate-dot">G6</div><div class="hero-gate-name">QA</div></div>
         <div class="hero-gate-line"></div>
-        <div class="hero-gate-node">
-          <div class="hero-gate-dot">G7</div>
-          <div class="hero-gate-name">Debug</div>
-        </div>
+        <div class="hero-gate-node"><div class="hero-gate-dot">G7</div><div class="hero-gate-name">Debug</div></div>
         <div class="hero-gate-line"></div>
-        <div class="hero-gate-node">
-          <div class="hero-gate-dot">G8</div>
-          <div class="hero-gate-name">Deliver</div>
+        <div class="hero-gate-node"><div class="hero-gate-dot">G8</div><div class="hero-gate-name">Deliver</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 任务执行状态面板（提交后在首页内展示） ── -->
+  <div class="home-task-panel hidden" id="homeTaskPanel">
+
+    <!-- running 状态 -->
+    <div class="htp-running" id="htpRunning">
+      <div class="htp-header">
+        <div class="htp-spinner"></div>
+        <div class="htp-header-text">
+          <div class="htp-title" id="htpTitle">正在分析需求...</div>
+          <div class="htp-sub" id="htpSub">AI 正在处理，请稍候</div>
+        </div>
+        <div class="htp-task-id" id="htpTaskId"></div>
+      </div>
+      <div class="htp-pipeline" id="htpPipeline"></div>
+      <div class="htp-log-wrap">
+        <div class="htp-log-title">实时日志</div>
+        <div class="htp-log" id="htpLog"></div>
+      </div>
+    </div>
+
+    <!-- clarifying 状态 -->
+    <div class="htp-clarifying hidden" id="htpClarifying">
+      <div class="htp-header">
+        <div class="htp-icon">🤔</div>
+        <div class="htp-header-text">
+          <div class="htp-title">AI 需要进一步确认</div>
+          <div class="htp-sub">请回答以下问题后，任务将继续执行</div>
+        </div>
+      </div>
+      <div class="htp-questions" id="htpQuestions"></div>
+      <div class="htp-clarify-input-wrap">
+        <textarea id="htpClarifyInput" class="clarification-textarea"
+          placeholder="请针对以上问题进行回答，可以逐条说明..."
+          rows="4"
+          onkeydown="if(event.ctrlKey&&event.key==='Enter'){submitHomeClarification()}"
+        ></textarea>
+        <div class="clarification-actions">
+          <span class="clarification-hint">Ctrl + Enter 快速提交</span>
+          <button class="btn btn-primary" id="htpClarifyBtn" onclick="submitHomeClarification()">✔ 提交答复</button>
         </div>
       </div>
     </div>
+
+    <!-- done 状态 -->
+    <div class="htp-done hidden" id="htpDone">
+      <div class="htp-done-icon">✅</div>
+      <div class="htp-done-title" id="htpDoneTitle">任务执行完成</div>
+      <div class="htp-done-sub" id="htpDoneSub"></div>
+      <div class="htp-done-actions">
+        <button class="btn btn-primary" id="htpViewReportBtn">📋 查看完整报告</button>
+        <button class="btn btn-ghost" onclick="resetHomeToIdle()">＋ 提交新任务</button>
+      </div>
+    </div>
+
+    <!-- failed 状态 -->
+    <div class="htp-failed hidden" id="htpFailed">
+      <div class="htp-done-icon">❌</div>
+      <div class="htp-done-title">任务执行失败</div>
+      <div class="htp-done-sub" id="htpFailedSub"></div>
+      <div class="htp-done-actions">
+        <button class="btn btn-ghost" onclick="showTasks()">📋 查看历史任务</button>
+        <button class="btn btn-ghost" onclick="resetHomeToIdle()">↩ 重新提交</button>
+      </div>
+    </div>
+
   </div>
 </div>
 

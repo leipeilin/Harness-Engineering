@@ -99,8 +99,11 @@ function switchTab(tab) {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 提交任务
+// 提交任务（首页内展示执行状态，不跳转）
 // ═══════════════════════════════════════════════════════════
+
+// 当前首页正在跟踪的任务 ID
+let _homeTaskId = null;
 
 async function submitTask() {
   const req = document.getElementById('requirementInput').value.trim();
@@ -111,27 +114,218 @@ async function submitTask() {
   btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 提交中...';
 
   try {
-    await apiFetch('/api/tasks', {
+    const resp = await apiFetch('/api/tasks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ requirement: req }),
     });
-    toast('✅ 任务已提交，正在后台运行', 'success');
-    document.getElementById('requirementInput').value = '';
-    // 重置输入框高度
+    const taskId = resp.task_id;
+    _homeTaskId = taskId;
+
+    // 清空输入框
     const ta = document.getElementById('requirementInput');
-    if (ta) { ta.style.height = 'auto'; }
-    // 跳转到任务视图
-    showTasks();
-    const tasks = await refreshTasks();
-    if (tasks.length > 0) {
-      setTimeout(() => selectTask(tasks[0].id), 300);
-    }
+    if (ta) { ta.value = ''; ta.style.height = 'auto'; }
+
+    // 切换首页到 running 状态面板
+    _showHomePanel('running');
+    document.getElementById('htpTaskId').textContent = taskId.substring(0, 12) + '…';
+    document.getElementById('htpTitle').textContent = '正在分析需求...';
+    document.getElementById('htpSub').textContent = 'Planner Agent 正在解析需求';
+    document.getElementById('htpLog').innerHTML = '';
+    _renderHtpPipeline('G0_Intake', 'RUNNING');
+
+    // 订阅 SSE，实时更新首页状态
+    _startHomeSSE(taskId);
+    refreshTasks();
   } catch (e) {
     toast('提交失败: ' + e.message, 'error');
-  } finally {
     btn.disabled = false;
     btn.innerHTML = '▶ 提交任务';
+  }
+  // 注意：btn 在 running 状态下不恢复，等任务结束后 resetHomeToIdle 恢复
+}
+
+// ── 首页状态面板切换 ──────────────────────────────────────
+
+function _showHomePanel(state) {
+  // 隐藏 Hero 输入区和静态流水线
+  document.getElementById('heroInputBox').closest('.hero-input-wrap').style.display = 'none';
+  document.getElementById('heroPipelineStatic').style.display = 'none';
+  // 显示任务面板
+  document.getElementById('homeTaskPanel').classList.remove('hidden');
+  // 切换子状态
+  ['htpRunning','htpClarifying','htpDone','htpFailed'].forEach(id => {
+    document.getElementById(id).classList.add('hidden');
+  });
+  const map = { running:'htpRunning', clarifying:'htpClarifying', done:'htpDone', failed:'htpFailed' };
+  if (map[state]) document.getElementById(map[state]).classList.remove('hidden');
+}
+
+function resetHomeToIdle() {
+  _homeTaskId = null;
+  if (_homeSseSource) { _homeSseSource.close(); _homeSseSource = null; }
+  // 恢复 Hero 输入区
+  document.getElementById('heroInputBox').closest('.hero-input-wrap').style.display = '';
+  document.getElementById('heroPipelineStatic').style.display = '';
+  document.getElementById('homeTaskPanel').classList.add('hidden');
+  // 恢复提交按钮
+  const btn = document.getElementById('submitBtn');
+  if (btn) { btn.disabled = false; btn.innerHTML = '▶ 提交任务'; }
+  // 聚焦输入框
+  setTimeout(() => { const ta = document.getElementById('requirementInput'); if (ta) ta.focus(); }, 50);
+}
+
+// ── 首页 Gate 进度条渲染 ──────────────────────────────────
+
+function _renderHtpPipeline(currentGate, status) {
+  const el = document.getElementById('htpPipeline');
+  if (!el) return;
+  const currentIdx = GATES.indexOf(currentGate);
+  const nodes = GATES.map((g, i) => {
+    let s = 'pending';
+    if (status === 'DONE') s = 'done';
+    else if (i < currentIdx) s = 'done';
+    else if (i === currentIdx) s = status === 'FAILED' ? 'failed' : (status === 'CLARIFYING' ? 'clarifying' : 'active');
+    return `
+      ${i > 0 ? `<div class="htp-gate-line ${s === 'done' || (i <= currentIdx && status !== 'FAILED') ? 'done' : ''}"></div>` : ''}
+      <div class="htp-gate-node ${s}">
+        <div class="htp-gate-circle">${i}</div>
+        <div class="htp-gate-label">${GATE_LABELS[i]}</div>
+      </div>`;
+  }).join('');
+  el.innerHTML = `<div class="htp-gate-track">${nodes}</div>`;
+}
+
+// ── 首页 SSE 订阅 ─────────────────────────────────────────
+
+let _homeSseSource = null;
+
+function _startHomeSSE(taskId) {
+  if (_homeSseSource) { _homeSseSource.close(); _homeSseSource = null; }
+  const source = new EventSource(`${API}/api/tasks/${encodeURIComponent(taskId)}/stream`);
+  _homeSseSource = source;
+
+  source.onmessage = async (e) => {
+    if (_homeTaskId !== taskId) { source.close(); return; }
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.type === 'ping') return;
+
+    if (msg.type === 'event') {
+      // 追加日志
+      _appendHtpLog(msg);
+      // 更新进度条
+      if (msg.kind === 'gate_enter' && msg.gate) {
+        _renderHtpPipeline(msg.gate, 'RUNNING');
+        document.getElementById('htpTitle').textContent = `正在执行 ${msg.gate}...`;
+        document.getElementById('htpSub').textContent = `Agent 处理中`;
+      }
+      refreshTasks();
+      return;
+    }
+
+    if (msg.type === 'status') {
+      if (msg.status === 'CLARIFYING') {
+        source.close(); _homeSseSource = null;
+        // 拉取任务详情获取问题列表
+        try {
+          const task = await apiFetch(`/api/tasks/${taskId}`);
+          _showHomeClarifying(task);
+        } catch {}
+        refreshTasks();
+      } else {
+        _renderHtpPipeline(msg.current_gate, msg.status);
+      }
+      return;
+    }
+
+    if (msg.type === 'done') {
+      source.close(); _homeSseSource = null;
+      try {
+        const task = await apiFetch(`/api/tasks/${taskId}`);
+        _showHomeDone(task);
+      } catch { _showHomeDone(null); }
+      refreshTasks();
+      return;
+    }
+
+    if (msg.type === 'error') {
+      source.close(); _homeSseSource = null;
+      _showHomeFailed(msg.message || '未知错误');
+      refreshTasks();
+    }
+  };
+
+  source.onerror = () => { source.close(); _homeSseSource = null; };
+}
+
+function _appendHtpLog(msg) {
+  const log = document.getElementById('htpLog');
+  if (!log) return;
+  const line = document.createElement('div');
+  line.className = 'htp-log-line';
+  const kindClass = { gate_enter:'log-gate', gate_exit:'log-gate', agent_start:'log-agent',
+    agent_end:'log-agent', task_final:'log-final', clarification_needed:'log-clarify' }[msg.kind] || '';
+  line.innerHTML = `<span class="htp-log-kind ${kindClass}">${escHtml(msg.kind)}</span>`
+    + (msg.gate ? ` <span class="htp-log-gate">${escHtml(msg.gate)}</span>` : '')
+    + (msg.agent ? ` <span class="htp-log-agent">${escHtml(msg.agent)}</span>` : '');
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+}
+
+function _showHomeClarifying(task) {
+  _showHomePanel('clarifying');
+  const questions = task?.clarification_questions || [];
+  document.getElementById('htpQuestions').innerHTML = questions.map((q, i) => `
+    <div class="clarification-question">
+      <span class="clarification-q-num">Q${i+1}</span>
+      <span class="clarification-q-text">${escHtml(q)}</span>
+    </div>`).join('');
+  document.getElementById('htpClarifyInput').value = '';
+}
+
+function _showHomeDone(task) {
+  _showHomePanel('done');
+  document.getElementById('htpDoneTitle').textContent = task?.title ? `「${task.title}」执行完成` : '任务执行完成';
+  document.getElementById('htpDoneSub').textContent = `任务 ID：${_homeTaskId?.substring(0,12)}…`;
+  const btn = document.getElementById('htpViewReportBtn');
+  if (btn && _homeTaskId) {
+    btn.onclick = () => { showTasks(); setTimeout(() => selectTask(_homeTaskId), 300); };
+  }
+}
+
+function _showHomeFailed(reason) {
+  _showHomePanel('failed');
+  document.getElementById('htpFailedSub').textContent = reason || '请前往历史任务查看详情';
+}
+
+async function submitHomeClarification() {
+  const input = document.getElementById('htpClarifyInput');
+  if (!input || !_homeTaskId) return;
+  const answer = input.value.trim();
+  if (!answer) { toast('请输入澄清答复内容', 'error'); return; }
+
+  const btn = document.getElementById('htpClarifyBtn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 提交中...'; }
+
+  try {
+    await apiFetch(`/api/tasks/${_homeTaskId}/clarify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answer }),
+    });
+    toast('✅ 答复已提交，任务正在恢复执行', 'success');
+    // 切回 running 状态
+    _showHomePanel('running');
+    document.getElementById('htpTitle').textContent = '正在继续执行...';
+    document.getElementById('htpSub').textContent = 'Planner 已收到答复，重新解析需求';
+    document.getElementById('htpLog').innerHTML = '';
+    _renderHtpPipeline('G0_Intake', 'RUNNING');
+    _startHomeSSE(_homeTaskId);
+    refreshTasks();
+  } catch (e) {
+    toast('提交失败: ' + e.message, 'error');
+    if (btn) { btn.disabled = false; btn.innerHTML = '✔ 提交答复'; }
   }
 }
 
