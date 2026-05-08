@@ -70,7 +70,14 @@ demo-real: bootstrap
 	bash scripts/demo_run.sh --mode=real $(REQ)
 
 web: bootstrap
-	$(PYTHON) -m uvicorn web.server:app --host 0.0.0.0 --port 8080 --reload
+	$(PYTHON) -m uvicorn web.server:app --host 0.0.0.0 --port 8080 --reload \
+		--reload-exclude 'artifacts/*' \
+		--reload-exclude 'var/*' \
+		--reload-exclude 'tmp/*' \
+		--reload-exclude 'test_output/*'		--reload-exclude 'artifacts/*' \
+		--reload-exclude 'var/*' \
+		--reload-exclude 'tmp/*' \
+		--reload-exclude 'test_output/*'
 
 web-test:
 	$(PYTHON) -m pytest web/tests/ -v --tb=short
