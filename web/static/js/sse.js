@@ -55,9 +55,19 @@ function startSSE(taskId) {
     }
 
     // status 消息：仅更新 Gate 进度条，不重新加载全部详情
+    // 特例：CLARIFYING 状态需要完整刷新以展示澄清问题卡片
     if (msg.type === 'status' && taskId === currentTaskId) {
-      _updateGateProgress(msg.status, msg.current_gate);
-      refreshTasks();
+      if (msg.status === 'CLARIFYING') {
+        // 关闭 SSE（任务已暂停，不再有新事件）
+        source.close();
+        sseSource = null;
+        _sseTaskId = null;
+        loadTaskDetail(taskId);
+        refreshTasks();
+      } else {
+        _updateGateProgress(msg.status, msg.current_gate);
+        refreshTasks();
+      }
     }
   };
 

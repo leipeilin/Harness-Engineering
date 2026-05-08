@@ -55,6 +55,8 @@ class Planner(BaseAgent):
     def _act_llm(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         requirement = (msg.payload.get("requirement") or "").strip()
         title_hint = msg.payload.get("title") or ""
+        clarification_answer = (msg.payload.get("clarification_answer") or "").strip()
+
         if not requirement:
             # 需求为空时不调 LLM，直接按 Stub 兜底（省 token，不触发 schema 错）
             return self._act(msg, ctx)
@@ -64,6 +66,7 @@ class Planner(BaseAgent):
             task_id=ctx.task_id,
             requirement=requirement,
             title_hint=title_hint,
+            clarification_answer=clarification_answer,
         )
 
         tier = (self.contract.get("model_tier") or "small").strip() or "small"
@@ -77,6 +80,34 @@ class Planner(BaseAgent):
             response_schema=PlannerOutput,
         )
 
+        # ── 有澄清问题：暂停流水线，等待用户答复 ──────────────────
+        if llm_out.questions:
+            clarification_payload = {
+                "task_id": ctx.task_id,
+                "questions": list(llm_out.questions),
+                "title_draft": llm_out.title,
+                "reasoning": (llm_out.reasoning or "")[:400],
+            }
+            art = self.write(
+                ctx,
+                "clarification_request.json",
+                json.dumps(clarification_payload, ensure_ascii=False, indent=2),
+            )
+            return AgentResult(
+                status="needs_clarification",
+                verdict=None,
+                artifacts=[art],
+                reason_chain=[
+                    f"Planner(llm): 使用 tier={tier} 调用 DeepSeek，"
+                    f"tokens_in={cost.tokens_in}, tokens_out={cost.tokens_out}, "
+                    f"cache_hit={cost.cache_hit}, usd={cost.usd:.6f}",
+                    f"Planner(llm): 需求存在歧义，生成 {len(llm_out.questions)} 条澄清问题",
+                    "Planner(llm): clarification_request.json 已落盘，等待用户答复",
+                ],
+                next_hint="等待用户通过 /api/tasks/{task_id}/clarify 提交答复",
+            )
+
+        # ── 无歧义：正常生成 taskcard ──────────────────────────────
         # 兜底/规范化 write_scope：确保仍以 artifacts/<task_id>/ 为前缀
         normalized_scope = self._normalize_scope(llm_out.write_scope, ctx.task_id)
 

@@ -115,6 +115,25 @@ function renderTaskDetail(task, events, artifacts, llmCalls) {
   const cacheHits      = llmCalls.filter(c => c.cache_hit).length;
   const cacheRate      = llmCalls.length > 0 ? Math.round(cacheHits / llmCalls.length * 100) : 0;
 
+  // CLARIFYING 状态：展示澄清问题卡片，不展示其他内容
+  if (task.status === 'CLARIFYING') {
+    const html = `
+      <div class="task-header">
+        <div class="task-title-block">
+          <div class="task-title">${escHtml(task.title || '待确认任务')}</div>
+          <div class="task-meta-row">
+            ${statusBadge(task.status)}
+            <span class="task-id-display">${escHtml(task.id)}</span>
+          </div>
+        </div>
+      </div>
+      ${renderClarificationCard(task)}
+    `;
+    document.getElementById('taskDetail').innerHTML = html;
+    _taskData = { task, events, artifacts, llmCalls };
+    return;
+  }
+
   const html = `
     <div class="task-header">
       <div class="task-title-block">
@@ -194,6 +213,54 @@ function _shortNum(n) {
   if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
   if (n >= 1000)    return (n / 1000).toFixed(1) + 'K';
   return String(n);
+}
+
+// ═══════════════════════════════════════════════════════════
+// 澄清问题卡片
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * 渲染 CLARIFYING 状态的澄清问题卡片
+ * @param {object} task
+ * @returns {string} HTML
+ */
+function renderClarificationCard(task) {
+  const questions = task.clarification_questions || [];
+  return `
+    <div class="clarification-card">
+      <div class="clarification-header">
+        <div class="clarification-icon">🤔</div>
+        <div>
+          <div class="clarification-title">AI 需要进一步确认</div>
+          <div class="clarification-desc">Planner 在解析需求时发现了一些歧义或缺失信息，请回答以下问题后继续执行</div>
+        </div>
+      </div>
+
+      <div class="clarification-questions">
+        ${questions.map((q, i) => `
+          <div class="clarification-question">
+            <span class="clarification-q-num">Q${i + 1}</span>
+            <span class="clarification-q-text">${escHtml(q)}</span>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="clarification-input-wrap">
+        <textarea
+          id="clarificationInput"
+          class="clarification-textarea"
+          placeholder="请针对以上问题进行回答，可以逐条回答或综合说明..."
+          rows="4"
+        ></textarea>
+        <div class="clarification-actions">
+          <span class="clarification-hint">Ctrl + Enter 快速提交</span>
+          <button class="btn btn-primary" onclick="submitClarification('${escHtml(task.id)}')" id="clarifyBtn">
+            ✔ 提交答复
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 // ═══════════════════════════════════════════════════════════

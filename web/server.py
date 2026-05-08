@@ -84,6 +84,10 @@ class TaskSubmitRequest(BaseModel):
     requirement: str
 
 
+class ClarifyRequest(BaseModel):
+    answer: str
+
+
 class TaskResponse(BaseModel):
     id: str
     title: str
@@ -93,6 +97,7 @@ class TaskResponse(BaseModel):
     updated_at: str
     cost_used_usd: float
     budget_usd: float
+    clarification_questions: list[str] | None = None  # CLARIFYING 状态时非空
 
 
 class EventResponse(BaseModel):
@@ -134,6 +139,14 @@ def _fmt_dt(dt: datetime | None) -> str:
 
 
 def _task_to_resp(t) -> TaskResponse:
+    # 解析 clarification_questions JSON 字段
+    questions: list[str] | None = None
+    if t.clarification_questions:
+        try:
+            payload = json.loads(t.clarification_questions)
+            questions = payload.get("questions") if isinstance(payload, dict) else None
+        except Exception:
+            pass
     return TaskResponse(
         id=t.id,
         title=t.title or "",
@@ -143,6 +156,7 @@ def _task_to_resp(t) -> TaskResponse:
         updated_at=_fmt_dt(t.updated_at),
         cost_used_usd=float(t.cost_used_usd or 0),
         budget_usd=float(t.budget_usd or 0),
+        clarification_questions=questions,
     )
 
 
@@ -198,6 +212,25 @@ async def submit_task(req: TaskSubmitRequest, background_tasks: BackgroundTasks)
     return {"message": "任务已提交，正在后台运行", "status": "submitted"}
 
 
+@app.post("/api/tasks/{task_id}/clarify", response_model=dict)
+async def clarify_task(task_id: str, req: ClarifyRequest, background_tasks: BackgroundTasks):
+    """提交用户澄清答复，恢复 CLARIFYING 状态的任务继续执行。"""
+    if not req.answer.strip():
+        raise HTTPException(status_code=400, detail="澄清答复不能为空")
+
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    if task.status != "CLARIFYING":
+        raise HTTPException(
+            status_code=400,
+            detail=f"任务当前状态为 {task.status}，不是 CLARIFYING，无需澄清",
+        )
+
+    background_tasks.add_task(_resume_after_clarification, task_id, req.answer)
+    return {"message": "澄清答复已收到，任务正在恢复执行", "status": "resuming"}
+
+
 async def _run_task_background(tmp_path: str):
     """后台异步运行任务。"""
     loop = asyncio.get_running_loop()
@@ -222,6 +255,35 @@ async def _run_task_background(tmp_path: str):
             # 清理空的订阅者列表
             if task_id in _sse_subscribers and not _sse_subscribers[task_id]:
                 del _sse_subscribers[task_id]
+
+
+async def _resume_after_clarification(task_id: str, answer: str):
+    """后台异步恢复 CLARIFYING 任务。"""
+    loop = asyncio.get_running_loop()
+    try:
+        await loop.run_in_executor(None, _do_resume_clarification, task_id, answer)
+        await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
+    except Exception as e:
+        await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
+    finally:
+        _running_tasks.pop(task_id, None)
+        if task_id in _sse_subscribers and not _sse_subscribers[task_id]:
+            del _sse_subscribers[task_id]
+
+
+def _do_resume_clarification(task_id: str, answer: str) -> None:
+    """同步执行澄清恢复（在线程池中运行）。"""
+    from harness.orchestrator import Orchestrator
+
+    orch = Orchestrator()
+    orch.bootstrap()
+    _running_tasks[task_id] = "running"
+    try:
+        orch.resume_after_clarification(task_id, answer)
+        _running_tasks[task_id] = "done"
+    except Exception:
+        _running_tasks[task_id] = "failed"
+        raise
 
 
 def _run_orchestrator(tmp_path: str) -> str:

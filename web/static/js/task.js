@@ -311,3 +311,43 @@ function toggleGroup(gateId) {
 function expandAllGroups() {
   document.querySelectorAll('.gate-group').forEach(el => el.classList.remove('collapsed'));
 }
+
+// ═══════════════════════════════════════════════════════════
+// 澄清答复提交
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * 提交用户对 Planner 澄清问题的答复
+ * @param {string} taskId
+ */
+async function submitClarification(taskId) {
+  const input = document.getElementById('clarificationInput');
+  if (!input) return;
+  const answer = input.value.trim();
+  if (!answer) { toast('请输入澄清答复内容', 'error'); return; }
+
+  const btn = document.getElementById('clarifyBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 提交中...';
+  }
+
+  try {
+    await apiFetch(`/api/tasks/${taskId}/clarify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answer }),
+    });
+    toast('✅ 答复已提交，任务正在恢复执行', 'success');
+    // 启动 SSE 监听任务恢复进度
+    startSSE(taskId);
+    // 刷新任务详情（此时状态已变为 RUNNING）
+    await loadTaskDetail(taskId);
+  } catch (e) {
+    toast('提交失败: ' + e.message, 'error');
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '✔ 提交答复';
+    }
+  }
+}

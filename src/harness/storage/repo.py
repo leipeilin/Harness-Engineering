@@ -75,6 +75,30 @@ def finalize_task(task_id: str, status: str) -> None:
         s.add(task)
 
 
+def set_clarification_questions(task_id: str, questions_json: str) -> None:
+    """将任务状态切换为 CLARIFYING，并写入问题列表（JSON 字符串）。"""
+    with session_scope() as s:
+        task = s.get(Task, task_id)
+        if task is None:
+            raise ValueError(f"TASK_NOT_FOUND: {task_id}")
+        task.status = "CLARIFYING"
+        task.clarification_questions = questions_json
+        task.updated_at = _utcnow()
+        s.add(task)
+
+
+def set_clarification_answer(task_id: str, answer: str) -> None:
+    """写入用户澄清答复，并将任务状态恢复为 RUNNING。"""
+    with session_scope() as s:
+        task = s.get(Task, task_id)
+        if task is None:
+            raise ValueError(f"TASK_NOT_FOUND: {task_id}")
+        task.clarification_answer = answer
+        task.status = "RUNNING"
+        task.updated_at = _utcnow()
+        s.add(task)
+
+
 # ─────────────────────────────────────────────────────────────
 # Events
 # ─────────────────────────────────────────────────────────────
@@ -289,6 +313,8 @@ __all__ = [
     "list_tasks",
     "update_task_gate",
     "finalize_task",
+    "set_clarification_questions",
+    "set_clarification_answer",
     "append_event",
     "list_events",
     "append_message",

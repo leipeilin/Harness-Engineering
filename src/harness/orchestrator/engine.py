@@ -172,24 +172,52 @@ class Orchestrator:
     def run_to_end(self, task_id: str) -> None:
         """按 forward_edges 推进任务，支持 Debugger 旁路回退。
 
-        幂等：若任务已处于终态（DONE/FAILED），直接返回不做任何事；
+        幂等：若任务已处于终态（DONE/FAILED/CLARIFYING），直接返回不做任何事；
         若处于 RUNNING，等价于从 ``current_gate`` 续跑（与 ``resume`` 共用驱动循环）。
         """
         self._ensure_loaded()
         task = repo.get_task(task_id)
         if task is None:
             raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
-        if task.status in ("DONE", "FAILED"):
-            logger.info("run_to_end: task %s 已是终态 %s，跳过", task_id, task.status)
+        if task.status in ("DONE", "FAILED", "CLARIFYING"):
+            logger.info("run_to_end: task %s 已是终态/暂停态 %s，跳过", task_id, task.status)
             return
         self._drive_from(task_id, task.current_gate or "G0_Intake")
+
+    # ── resume_after_clarification ───────────────────────────
+    def resume_after_clarification(self, task_id: str, answer: str) -> None:
+        """用户提交澄清答复后，恢复 CLARIFYING 任务的流水线执行。
+
+        - 将答复写入 Task.clarification_answer
+        - 状态从 CLARIFYING 改回 RUNNING
+        - 从 G0_Intake 重新驱动（Planner 会读取 clarification_answer 重新生成 taskcard）
+        """
+        self._ensure_loaded()
+        task = repo.get_task(task_id)
+        if task is None:
+            raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
+        if task.status != "CLARIFYING":
+            raise OrchestratorError(
+                "INVALID_STATE",
+                f"task {task_id} 当前状态为 {task.status}，不是 CLARIFYING",
+            )
+        # 写入答复并恢复 RUNNING
+        repo.set_clarification_answer(task_id, answer)
+        repo.append_event(
+            task_id,
+            "clarification_received",
+            gate="G0_Intake",
+            payload={"answer_length": len(answer)},
+        )
+        repo.update_task_gate(task_id, "G0_Intake")
+        self._drive_from(task_id, "G0_Intake")
 
     # ── resume ───────────────────────────────────────────────
     def resume(self, task_id: str) -> None:
         """从断点 ``current_gate`` 续跑。
 
         - 任务必须存在，否则 TASK_NOT_FOUND
-        - 已是 DONE/FAILED 的任务直接返回（幂等；避免误触重跑）
+        - 已是 DONE/FAILED/CLARIFYING 的任务直接返回（幂等；避免误触重跑）
         - 若当前 Gate 已经是 G8_Deliver 但 status 还不是 DONE（极少见的错位），
           直接补 task_final + finalize 为 DONE
         - 落一条 ``task_resume`` 事件便于审计
@@ -198,8 +226,8 @@ class Orchestrator:
         task = repo.get_task(task_id)
         if task is None:
             raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
-        if task.status in ("DONE", "FAILED"):
-            logger.info("resume: task %s 已是终态 %s，跳过", task_id, task.status)
+        if task.status in ("DONE", "FAILED", "CLARIFYING"):
+            logger.info("resume: task %s 已是终态/暂停态 %s，跳过", task_id, task.status)
             return
         current_gate = task.current_gate or "G0_Intake"
         repo.append_event(
@@ -305,6 +333,10 @@ class Orchestrator:
                 continue
 
             if outcome.kind == "fatal":
+                return
+
+            # outcome.kind == "clarifying" —— Planner 需要用户澄清，暂停流水线
+            if outcome.kind == "clarifying":
                 return
 
             # outcome.kind == "approvable_fail" —— 尝试触发 Debugger 自愈
@@ -552,7 +584,7 @@ class Orchestrator:
             contract=contract,
         )
 
-        # 注入 requirement / title 到 payload，供 Agent 的 _act_llm 使用
+        # 注入 requirement / title / clarification_answer 到 payload，供 Agent 的 _act_llm 使用
         payload: dict[str, Any] = {"task_id": task_id}
         try:
             with session_scope() as s:
@@ -560,6 +592,9 @@ class Orchestrator:
                 if task_row is not None:
                     payload["requirement"] = task_row.requirement or ""
                     payload["title"] = task_row.title or ""
+                    # 有澄清答复时注入，供 Planner 重跑时使用
+                    if task_row.clarification_answer:
+                        payload["clarification_answer"] = task_row.clarification_answer
         except Exception as exc:  # pragma: no cover —— 读 Task 失败不阻塞
             logger.warning("读取 Task 以补充 payload 失败：%s", exc)
 
@@ -665,6 +700,28 @@ class Orchestrator:
                 "metrics": result.metrics,
             },
         )
+
+        # —— needs_clarification：Planner 需要用户澄清，暂停流水线 ——
+        if result.status == "needs_clarification":
+            import json as _json
+            questions_raw = ""
+            # 从落盘的 clarification_request.json 读取问题列表
+            try:
+                art_path = self._art_root() / task_id / "clarification_request.json"
+                if art_path.exists():
+                    questions_raw = art_path.read_text(encoding="utf-8")
+            except Exception:
+                pass
+            repo.set_clarification_questions(task_id, questions_raw)
+            repo.append_event(
+                task_id,
+                "clarification_needed",
+                gate=gate,
+                agent=agent_name,
+                payload={"questions_json": questions_raw},
+            )
+            logger.info("task %s 进入 CLARIFYING 状态，等待用户澄清", task_id)
+            return RunOutcome(kind="clarifying", reason="NEEDS_CLARIFICATION")
 
         # —— Phase 2g：区分 fatal vs approvable_fail ——
         # 批准类 Agent 的 verdict=FAIL → approvable_fail（可触发 Debugger）

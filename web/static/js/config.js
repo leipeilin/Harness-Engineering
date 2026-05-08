@@ -32,5 +32,6 @@ const STATUS_CLASS_MAP = {
   DONE: 'done',
   FAILED: 'failed',
   RUNNING: 'running',
+  CLARIFYING: 'clarifying',
   STALE: 'stale',
 };

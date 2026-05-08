@@ -22,12 +22,24 @@ class CachedResponse(BaseModel):
 
 
 class PlannerOutput(BaseModel):
-    """Planner 的 LLM 输出结构。Phase 1 会真正消费。"""
+    """Planner 的 LLM 输出结构。Phase 1 会真正消费。
+
+    当需求存在歧义或缺失关键信息时，LLM 应填写 questions 字段并将
+    title/write_scope/acceptance_criteria 留为最小占位值；
+    Planner Agent 检测到 questions 非空时会暂停流水线等待用户澄清。
+    """
 
     title: str = Field(..., min_length=1, max_length=120)
     write_scope: list[str] = Field(..., min_length=1)
     acceptance_criteria: list[str] = Field(..., min_length=2)
     reasoning: str = Field(default="", description="LLM 给出的简短推理（调试用）")
+    questions: list[str] = Field(
+        default_factory=list,
+        description=(
+            "需求存在歧义或缺失关键信息时，向用户提出的澄清问题列表（中文）。"
+            "每条问题应具体、可回答。无歧义时留空列表。"
+        ),
+    )
 
     model_config = ConfigDict(extra="forbid")
 

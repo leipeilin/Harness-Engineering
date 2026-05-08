@@ -24,12 +24,21 @@ class Task(SQLModel, table=True):
     id: str = Field(primary_key=True, index=True)
     title: str = ""
     requirement: str = ""
-    status: str = Field(default="RUNNING", index=True)  # RUNNING/DONE/FAILED/STALE
+    status: str = Field(default="RUNNING", index=True)  # RUNNING/DONE/FAILED/STALE/CLARIFYING
     current_gate: str = Field(default="G0_Intake", index=True)
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
     budget_usd: float = 0.0
     cost_used_usd: float = 0.0
+    # 澄清交互字段
+    clarification_questions: str | None = Field(
+        default=None,
+        description="JSON 序列化的问题列表，CLARIFYING 状态时非空",
+    )
+    clarification_answer: str | None = Field(
+        default=None,
+        description="用户的澄清答复，收到后恢复 RUNNING 并重跑 Planner",
+    )
 
 
 class TaskEvent(SQLModel, table=True):
