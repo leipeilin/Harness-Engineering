@@ -66,6 +66,12 @@
       "type": "array",
       "description": "可选，用于 BaseAgent.post_run 的越权写入检测；未声明时默认等于 must_write。",
       "items": { "type": "string", "minLength": 1 }
+    },
+    "coverage_threshold": {
+      "type": "number",
+      "description": "可选，QA Agent 的测试覆盖率阈值，低于此值判定为 FAIL。",
+      "minimum": 0.0,
+      "maximum": 1.0
     }
   }
 }
