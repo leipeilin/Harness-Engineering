@@ -288,7 +288,10 @@ def _do_resume_clarification(task_id: str, answer: str) -> None:
     from harness.orchestrator import Orchestrator
 
     orch = Orchestrator()
-    orch.bootstrap()
+    # 使用 _ensure_loaded 而非 bootstrap()：
+    # bootstrap() 会执行 run_lint，耗时较长，可能导致前端请求超时
+    # 澄清恢复场景下契约已在首次提交时校验过，无需重复 lint
+    orch._ensure_loaded()
     _running_tasks[task_id] = "running"
     try:
         orch.resume_after_clarification(task_id, answer)
@@ -449,7 +452,6 @@ async def task_stream(task_id: str):
         if t and t.status in ("DONE", "FAILED"):
             _sse_subscribers.get(task_id, []).remove(queue)
             return
-
         # 等待新事件
         try:
             while True:

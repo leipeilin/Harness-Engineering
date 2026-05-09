@@ -308,14 +308,10 @@ async function submitHomeClarification() {
   const btn = document.getElementById('htpClarifyBtn');
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 提交中...'; }
 
-  try {
-    await apiFetch(`/api/tasks/${_homeTaskId}/clarify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ answer }),
-    });
-    toast('✅ 答复已提交，任务正在恢复执行', 'success');
-    // 切回 running 状态
+  // 无论请求是否超时，先切换到 running 面板并重新订阅 SSE
+  // 原因：后端使用 BackgroundTasks，接口会立即返回，后台任务已经在执行
+  // 即使 apiFetch 超时（30s），后台任务仍在运行，不应停留在澄清界面
+  const _switchToRunning = () => {
     _showHomePanel('running');
     document.getElementById('htpTitle').textContent = '正在继续执行...';
     document.getElementById('htpSub').textContent = 'Planner 已收到答复，重新解析需求';
@@ -323,9 +319,26 @@ async function submitHomeClarification() {
     _renderHtpPipeline('G0_Intake', 'RUNNING');
     _startHomeSSE(_homeTaskId);
     refreshTasks();
+  };
+
+  try {
+    await apiFetch(`/api/tasks/${_homeTaskId}/clarify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answer }),
+    });
+    toast('✅ 答复已提交，任务正在恢复执行', 'success');
+    _switchToRunning();
   } catch (e) {
-    toast('提交失败: ' + e.message, 'error');
-    if (btn) { btn.disabled = false; btn.innerHTML = '✔ 提交答复'; }
+    // 超时错误：后台任务可能已经在运行，切换到 running 面板继续监听
+    if (e.message && e.message.includes('超时')) {
+      toast('⚠️ 请求超时，但任务可能已在后台恢复，继续监听中...', 'info');
+      _switchToRunning();
+    } else {
+      // 真实错误（如 4xx/5xx）：保留澄清界面，恢复按钮
+      toast('提交失败: ' + e.message, 'error');
+      if (btn) { btn.disabled = false; btn.innerHTML = '✔ 提交答复'; }
+    }
   }
 }
 
