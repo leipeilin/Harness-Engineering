@@ -182,6 +182,7 @@ class Architect(BaseAgent):
             requirement_digest=taskcard.get("requirement_digest") or "",
             acceptance_criteria=taskcard.get("acceptance_criteria") or [],
             write_scope=taskcard.get("write_scope") or [],
+            planner_reasoning=taskcard.get("planner_reasoning") or "",
             error_registry=_load_error_registry(),
         )
 

@@ -111,14 +111,24 @@ class Planner(BaseAgent):
         # 兜底/规范化 write_scope：确保仍以 artifacts/<task_id>/ 为前缀
         normalized_scope = self._normalize_scope(llm_out.write_scope, ctx.task_id)
 
+        # requirement_digest 使用 Planner 解析后的语义摘要（title + 验收点概要），
+        # 而非原始用户输入截断——原始输入可能是模糊的（如"帮我做个网站"），
+        # 经过澄清后 Planner 已提炼出明确的 title 和 acceptance_criteria
+        digest_parts = [f"任务：{llm_out.title}"]
+        if clarification_answer:
+            digest_parts.append(f"用户补充说明：{clarification_answer[:100]}")
+        digest_parts.append(f"验收点：{'；'.join(llm_out.acceptance_criteria[:5])}")
+        semantic_digest = '\n'.join(digest_parts)[:400]
+
         taskcard = {
             "id": ctx.task_id,
             "title": llm_out.title,
             "write_scope": normalized_scope,
             "acceptance_criteria": list(llm_out.acceptance_criteria),
-            "requirement_digest": requirement[:200],
-            # 辅助字段（便于排查，下游不强依赖）
+            "requirement_digest": semantic_digest,
+            # 辅助字段（便于排查，下游 Architect 也会消费）
             "planner_reasoning": (llm_out.reasoning or "")[:400],
+            "original_requirement": requirement[:200],
         }
         art = self.write(
             ctx,
