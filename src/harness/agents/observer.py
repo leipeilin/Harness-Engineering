@@ -207,6 +207,17 @@ def _collect_facts(task_id: str, task_dir) -> dict[str, Any]:
             budget_usd = 0.0
     cost_usd = float(task.cost_used_usd) if task and task.cost_used_usd else 0.0
 
+    # 优先使用 taskcard 中的语义摘要（经 Planner 解析后的结构化描述），
+    # 而非 DB 中的原始模糊需求（如"帮我做个网站"）
+    taskcard_path = task_dir / "taskcard.json"
+    if taskcard_path.exists():
+        try:
+            tc_data = json.loads(taskcard_path.read_text(encoding="utf-8"))
+            requirement = tc_data.get("requirement_digest") or requirement
+            title = tc_data.get("title") or title
+        except Exception:
+            pass
+
     # 2) 事件流 → gate_matrix / duration
     events = repo.list_events(task_id)
     gate_matrix: list[dict[str, Any]] = []

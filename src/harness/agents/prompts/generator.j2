@@ -17,6 +17,13 @@
 请在本次输出中**明确解决上述问题**；可以在 `changes` 字段里用 "修正：..." 开头的条目列出你做了哪些针对性修复。
 {% endif %}
 
+## 验收点（交叉验证参考）
+以下是 Planner 确定的验收标准，你的代码必须能满足这些验收点：
+{% for ac in acceptance_criteria %}- {{ ac }}
+{% endfor %}
+{% if not acceptance_criteria %}- (未提供)
+{% endif %}
+
 ## 上游契约（必读）
 ### spec.md
 """
@@ -48,20 +55,22 @@
 
 ## 硬性约束
 ### 文件路径
-- **所有 `path` 必须以 `src/` 开头**，形如 `src/{{ task_id }}_<name>.py`；`<name>` 用小写英文+下划线，与 FR 的语义对应（例如 FR-01-hello → `src/{{ task_id }}_hello.py`）。
+- **所有 `path` 必须以 `src/` 开头**，形如 `src/{{ task_id }}_<name>.<ext>`；`<name>` 用小写英文+下划线，与 FR 的语义对应（例如 FR-01-hello → `src/{{ task_id }}_hello.py`）。
+- 支持多技术栈：`.py`、`.js`、`.ts`、`.jsx`、`.tsx`、`.vue`、`.html`、`.css`、`.json`、`.yaml` 等常见文件类型均可。
 - 允许写入的目录白名单（**超出这些会被拒绝落盘**）：
 {% for s in write_scope %}  - {{ s }}
 {% endfor %}
 - 路径只能出现 `[A-Za-z0-9_./-]`；**禁止** `..`、绝对路径、空格、中文文件名。
-- 至少产出 **1 个** `src/*.py`；优先 1 个，除非 spec 明显有多个彼此独立的模块。
+- 至少产出 **1 个** `src/*` 文件；优先精简，除非 spec 明显有多个彼此独立的模块。
+- 对于多技术栈项目（如前端 Vue + 后端 Python），按技术栈分子目录组织：`src/backend/`、`src/frontend/` 等。
 
 ### 代码质量
-- 顶部必须有 module docstring（一行即可），说明该文件对应的 FR。
-- 每个公开函数必须：
-  - 有 **类型注解**（参数与返回值）；
-  - 有 **docstring**（一行概述即可）。
-- 不要引入第三方依赖（walking-skeleton 阶段仅用标准库）。
-- 不要写 `if __name__ == "__main__":` 启动块；不要 `print()`；不要写日志。
+- 每个文件顶部必须有注释说明该文件对应的 FR。
+- Python 文件：每个公开函数必须有**类型注解**和 **docstring**。
+- JavaScript/TypeScript 文件：使用 JSDoc 或 TypeScript 类型注解。
+- Vue 文件：使用 `<script setup>` + TypeScript（推荐）。
+- 不要引入 spec 未声明的第三方依赖（walking-skeleton 阶段优先用标准库/框架内置功能）。
+- 不要写启动块（如 `if __name__ == "__main__":`）；不要 `print()`；不要写日志。
 - **不要在代码里硬编码 API key / token / 内部 URL**。
 
 ### 与契约对齐

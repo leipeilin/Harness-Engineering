@@ -78,8 +78,10 @@ class Generator(BaseAgent):
             # 上游契约缺失 → 走 Stub 兜底（不调 LLM 省 token）
             return self._act(msg, ctx)
 
-        taskcard_title = self._load_taskcard_title(ctx) or ctx.task_id
-        write_scope = self.contract.get("write_scope") or []
+        taskcard = self._load_taskcard(ctx) or {}
+        taskcard_title = taskcard.get("title") or ctx.task_id
+        acceptance_criteria = taskcard.get("acceptance_criteria") or []
+        write_scope = taskcard.get("write_scope") or self.contract.get("write_scope") or []
 
         # Phase 2g：若本次调用来自一次 rewind，payload 会带上 debug_feedback
         debug_feedback_raw = msg.payload.get("debug_feedback") if msg.payload else None
@@ -94,6 +96,7 @@ class Generator(BaseAgent):
             spec_md=spec_md,
             interfaces_yaml=interfaces_yaml,
             write_scope=write_scope,
+            acceptance_criteria=acceptance_criteria,
             debug_feedback=debug_feedback,
         )
 
@@ -187,13 +190,13 @@ class Generator(BaseAgent):
             return None, None
 
     @staticmethod
-    def _load_taskcard_title(ctx: AgentContext) -> str | None:
+    def _load_taskcard(ctx: AgentContext) -> dict | None:
+        """读取完整 taskcard.json，供 LLM 路径使用。"""
         path = ctx.task_dir / "taskcard.json"
         if not path.exists():
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data.get("title")
+            return json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             return None
 
@@ -203,11 +206,11 @@ _SAFE_SEG = re.compile(r"^[A-Za-z0-9_.\-]+$")
 
 
 def _normalize_rel_path(raw: str, task_id: str) -> str | None:
-    """把 LLM 给出的路径规范化为 ``src/<stem>.py``；任何越权/危险路径返回 None。
+    """把 LLM 给出的路径规范化为 ``src/<stem>.<ext>``；任何越权/危险路径返回 None。
 
     - 去掉 ``artifacts/<task_id>/`` 前缀（若有）
     - 必须落在 ``src/`` 下
-    - 必须以 ``.py`` 结尾
+    - 必须是允许的文件扩展名（支持多技术栈）
     - 各路径段只允许 ``[A-Za-z0-9_.-]``；不含 ``..`` / 绝对路径 / 空路径段
     """
     if not raw:
@@ -226,8 +229,8 @@ def _normalize_rel_path(raw: str, task_id: str) -> str | None:
     # 必须在 src/ 下
     if not p.startswith("src/"):
         return None
-    # 必须是 .py
-    if not p.endswith(".py"):
+    # 必须是允许的扩展名
+    if not any(p.endswith(ext) for ext in _ALLOWED_EXTENSIONS):
         return None
     # 段合法性
     segments = p.split("/")
@@ -237,6 +240,31 @@ def _normalize_rel_path(raw: str, task_id: str) -> str | None:
         if not _SAFE_SEG.match(seg):
             return None
     return p
+
+
+# 允许的文件扩展名白名单（支持多技术栈）
+_ALLOWED_EXTENSIONS: tuple[str, ...] = (
+    # Python
+    ".py",
+    # JavaScript / TypeScript
+    ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
+    # Vue / React / Svelte
+    ".vue", ".svelte",
+    # HTML / CSS
+    ".html", ".htm", ".css", ".scss", ".sass", ".less",
+    # 配置文件
+    ".json", ".yaml", ".yml", ".toml", ".ini", ".env",
+    # 文档 / 模板
+    ".md", ".txt", ".j2", ".jinja2",
+    # Go / Rust / Java / C
+    ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp",
+    # Shell
+    ".sh", ".bash",
+    # Ruby / PHP
+    ".rb", ".php",
+    # 其他 Web
+    ".xml", ".svg",
+)
 
 
 def _ensure_trailing_newline(text: str) -> str:

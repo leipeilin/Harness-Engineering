@@ -339,7 +339,7 @@ def _load_taskcard_title(ctx: AgentContext) -> str | None:
 
 
 def _collect_source_files(ctx: AgentContext) -> list[dict[str, str]]:
-    """收集 src/*.py；每项同时带文件名给 prompt 用。
+    """收集 src/ 下所有源码文件；每项同时带文件名给 prompt 用。
 
     注意：MVP 任务目录里的源码文件名形如 ``<task_id>_hello.py``，含短横线与纯
     数字开头，**不是合法 Python 模块名**。测试代码不能 ``import <file_stem>``，
@@ -351,21 +351,37 @@ def _collect_source_files(ctx: AgentContext) -> list[dict[str, str]]:
         return []
     out: list[dict[str, str]] = []
     MAX_CHARS = 8000
-    for py in sorted(src_dir.glob("*.py")):
+    for f in sorted(src_dir.rglob("*")):
+        if not f.is_file():
+            continue
+        if f.suffix not in _SOURCE_EXTENSIONS:
+            continue
         try:
-            content = py.read_text(encoding="utf-8")
+            content = f.read_text(encoding="utf-8")
         except Exception:
             continue
         if len(content) > MAX_CHARS:
             content = content[:MAX_CHARS] + "\n# ... (truncated) ..."
+        rel_path = f"src/{f.relative_to(src_dir).as_posix()}"
         out.append(
             {
-                "path": f"src/{py.name}",
+                "path": rel_path,
                 "content": content,
-                "file_name": py.name,  # e.g. "019df...._hello.py"（含 uuid，非合法 module 名）
+                "file_name": f.name,
             }
         )
     return out
+
+
+# 支持评审的源码文件扩展名
+_SOURCE_EXTENSIONS: set[str] = {
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
+    ".vue", ".svelte",
+    ".html", ".htm", ".css", ".scss", ".sass", ".less",
+    ".json", ".yaml", ".yml", ".toml",
+    ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp",
+    ".sh", ".bash", ".rb", ".php",
+}
 
 
 def _render_test_report_md(

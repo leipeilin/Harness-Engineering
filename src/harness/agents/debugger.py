@@ -297,6 +297,7 @@ _INLINE_SNIPPET_BYTES = 1200
 
 # 这些文件在失败诊断时通常是根因所在，优先读原文
 _KEY_ARTIFACT_NAMES: tuple[str, ...] = (
+    "taskcard.json",
     "review_report.md",
     "review_report_security.md",
     "test_report.md",

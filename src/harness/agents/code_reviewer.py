@@ -162,22 +162,37 @@ def _load_taskcard_title(ctx: AgentContext) -> str | None:
 
 
 def _collect_source_files(ctx: AgentContext) -> list[dict[str, str]]:
-    """收集 src/*.py 作为 prompt 输入；单文件超过 8000 字符会被截断以防 context 爆炸。"""
+    """收集 src/ 下所有源码文件作为 prompt 输入；单文件超过 8000 字符会被截断以防 context 爆炸。"""
     src_dir = ctx.task_dir / "src"
     if not src_dir.exists():
         return []
     out: list[dict[str, str]] = []
     MAX_CHARS = 8000
-    for py in sorted(src_dir.glob("*.py")):
+    for f in sorted(src_dir.rglob("*")):
+        if not f.is_file():
+            continue
+        if f.suffix not in _SOURCE_EXTENSIONS:
+            continue
         try:
-            content = py.read_text(encoding="utf-8")
+            content = f.read_text(encoding="utf-8")
         except Exception:
             continue
         if len(content) > MAX_CHARS:
             content = content[:MAX_CHARS] + "\n# ... (truncated) ..."
-        rel_path = f"src/{py.name}"
+        rel_path = f"src/{f.relative_to(src_dir).as_posix()}"
         out.append({"path": rel_path, "content": content})
     return out
+
+
+# 支持评审的源码文件扩展名
+_SOURCE_EXTENSIONS: set[str] = {
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
+    ".vue", ".svelte",
+    ".html", ".htm", ".css", ".scss", ".sass", ".less",
+    ".json", ".yaml", ".yml", ".toml",
+    ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp",
+    ".sh", ".bash", ".rb", ".php",
+}
 
 
 def _render_review_md(task_id: str, out: CodeReviewOutput) -> str:
