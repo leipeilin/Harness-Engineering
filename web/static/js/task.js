@@ -199,6 +199,8 @@ function _renderHtpPipeline(currentGate, status) {
 // ── 首页 SSE 订阅 ─────────────────────────────────────────
 
 let _homeSseSource = null;
+// 标记：刚提交完澄清答复，SSE 收到的 CLARIFYING 状态应忽略（竞态保护）
+let _justSubmittedClarification = false;
 
 function _startHomeSSE(taskId) {
   if (_homeSseSource) { _homeSseSource.close(); _homeSseSource = null; }
@@ -226,6 +228,11 @@ function _startHomeSSE(taskId) {
 
     if (msg.type === 'status') {
       if (msg.status === 'CLARIFYING') {
+        // 竞态保护：刚提交完澄清答复后，后台任务可能还没来得及将状态
+        // 从 CLARIFYING 改为 RUNNING，此时 SSE 推送的旧 CLARIFYING 状态应忽略
+        if (_justSubmittedClarification) {
+          return;
+        }
         source.close(); _homeSseSource = null;
         // 拉取任务详情获取问题列表
         try {
@@ -234,6 +241,8 @@ function _startHomeSSE(taskId) {
         } catch {}
         refreshTasks();
       } else {
+        // 收到非 CLARIFYING 状态，说明后台已成功恢复，清除竞态保护标记
+        _justSubmittedClarification = false;
         _renderHtpPipeline(msg.current_gate, msg.status);
       }
       return;
@@ -312,6 +321,8 @@ async function submitHomeClarification() {
   // 原因：后端使用 BackgroundTasks，接口会立即返回，后台任务已经在执行
   // 即使 apiFetch 超时（30s），后台任务仍在运行，不应停留在澄清界面
   const _switchToRunning = () => {
+    // 设置竞态保护标记：防止 SSE 重连后读到旧的 CLARIFYING 状态又切回澄清页面
+    _justSubmittedClarification = true;
     _showHomePanel('running');
     document.getElementById('htpTitle').textContent = '正在继续执行...';
     document.getElementById('htpSub').textContent = 'Planner 已收到答复，重新解析需求';
@@ -546,6 +557,8 @@ async function submitClarification(taskId) {
       body: JSON.stringify({ answer }),
     });
     toast('✅ 答复已提交，任务正在恢复执行', 'success');
+    // 设置竞态保护标记：防止 SSE 重连后读到旧的 CLARIFYING 状态又切回澄清页面
+    _sseJustClarified = true;
     // 启动 SSE 监听任务恢复进度
     startSSE(taskId);
     // 刷新任务详情（此时状态已变为 RUNNING）

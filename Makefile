@@ -74,9 +74,6 @@ web: bootstrap
 		--reload-exclude 'artifacts/*' \
 		--reload-exclude 'var/*' \
 		--reload-exclude 'tmp/*' \
-		--reload-exclude 'test_output/*'		--reload-exclude 'artifacts/*' \
-		--reload-exclude 'var/*' \
-		--reload-exclude 'tmp/*' \
 		--reload-exclude 'test_output/*'
 
 web-test:

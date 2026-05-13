@@ -505,4 +505,10 @@ async def get_stats():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("web.server:app", host="0.0.0.0", port=8080, reload=True)
+    uvicorn.run(
+        "web.server:app",
+        host="0.0.0.0",
+        port=8080,
+        reload=True,
+        reload_excludes=["artifacts/*", "var/*", "tmp/*", "test_output/*"],
+    )

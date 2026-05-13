@@ -5,6 +5,8 @@
 
 // 当前 SSE 订阅的任务 ID，用于防止旧连接回调污染新连接
 let _sseTaskId = null;
+// 竞态保护：刚提交完澄清答复，SSE 收到的 CLARIFYING 状态应忽略
+let _sseJustClarified = false;
 
 /**
  * 启动 SSE 连接，监听指定任务的实时事件
@@ -58,6 +60,11 @@ function startSSE(taskId) {
     // 特例：CLARIFYING 状态需要完整刷新以展示澄清问题卡片
     if (msg.type === 'status' && taskId === currentTaskId) {
       if (msg.status === 'CLARIFYING') {
+        // 竞态保护：刚提交完澄清答复后，后台任务可能还没来得及更新状态
+        // 此时 SSE 推送的旧 CLARIFYING 状态应忽略，避免又切回澄清页面
+        if (_sseJustClarified) {
+          return;
+        }
         // 关闭 SSE（任务已暂停，不再有新事件）
         source.close();
         sseSource = null;
@@ -65,6 +72,8 @@ function startSSE(taskId) {
         loadTaskDetail(taskId);
         refreshTasks();
       } else {
+        // 收到非 CLARIFYING 状态，说明后台已成功恢复，清除竞态保护标记
+        _sseJustClarified = false;
         _updateGateProgress(msg.status, msg.current_gate);
         refreshTasks();
       }
