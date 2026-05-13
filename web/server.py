@@ -274,7 +274,16 @@ async def _resume_after_clarification(task_id: str, answer: str):
     loop = asyncio.get_running_loop()
     try:
         await loop.run_in_executor(None, _do_resume_clarification, task_id, answer)
-        await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
+        # 检查任务最终状态：Planner 可能再次提出澄清（二次澄清场景）
+        task = repo.get_task(task_id)
+        if task and task.status == "CLARIFYING":
+            await _broadcast_sse(task_id, {
+                "type": "status",
+                "status": "CLARIFYING",
+                "current_gate": task.current_gate,
+            })
+        else:
+            await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
     except Exception as e:
         await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
     finally:

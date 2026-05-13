@@ -199,8 +199,10 @@ function _renderHtpPipeline(currentGate, status) {
 // ── 首页 SSE 订阅 ─────────────────────────────────────────
 
 let _homeSseSource = null;
-// 标记：刚提交完澄清答复，SSE 收到的 CLARIFYING 状态应忽略（竞态保护）
-let _justSubmittedClarification = false;
+// 竞态保护：记录澄清提交的时间戳，用于区分「初始状态回放」和「二次澄清」
+// - 距提交 < 5s 内收到的 CLARIFYING 视为旧状态回放，忽略
+// - 距提交 ≥ 5s 或收到过 event/done 后的 CLARIFYING 视为合法的二次澄清
+let _clarifySubmittedAt = 0;
 
 function _startHomeSSE(taskId) {
   if (_homeSseSource) { _homeSseSource.close(); _homeSseSource = null; }
@@ -214,6 +216,8 @@ function _startHomeSSE(taskId) {
     if (msg.type === 'ping') return;
 
     if (msg.type === 'event') {
+      // 收到真实事件说明后台已开始执行，清除竞态保护窗口
+      _clarifySubmittedAt = 0;
       // 追加日志
       _appendHtpLog(msg);
       // 更新进度条
@@ -228,9 +232,10 @@ function _startHomeSSE(taskId) {
 
     if (msg.type === 'status') {
       if (msg.status === 'CLARIFYING') {
-        // 竞态保护：刚提交完澄清答复后，后台任务可能还没来得及将状态
-        // 从 CLARIFYING 改为 RUNNING，此时 SSE 推送的旧 CLARIFYING 状态应忽略
-        if (_justSubmittedClarification) {
+        // 竞态保护：判断是「初始状态回放」还是「合法的二次澄清」
+        // 如果距离澄清提交时间 < 5s，说明是 SSE 连接建立时回放的旧状态，忽略
+        // 如果 ≥ 5s 或已清零（收到过 event），说明是后台执行完毕后的二次澄清
+        if (_clarifySubmittedAt > 0 && (Date.now() - _clarifySubmittedAt) < 5000) {
           return;
         }
         source.close(); _homeSseSource = null;
@@ -241,8 +246,8 @@ function _startHomeSSE(taskId) {
         } catch {}
         refreshTasks();
       } else {
-        // 收到非 CLARIFYING 状态，说明后台已成功恢复，清除竞态保护标记
-        _justSubmittedClarification = false;
+        // 收到非 CLARIFYING 状态，说明后台已成功恢复，清除竞态保护窗口
+        _clarifySubmittedAt = 0;
         _renderHtpPipeline(msg.current_gate, msg.status);
       }
       return;
@@ -321,8 +326,8 @@ async function submitHomeClarification() {
   // 原因：后端使用 BackgroundTasks，接口会立即返回，后台任务已经在执行
   // 即使 apiFetch 超时（30s），后台任务仍在运行，不应停留在澄清界面
   const _switchToRunning = () => {
-    // 设置竞态保护标记：防止 SSE 重连后读到旧的 CLARIFYING 状态又切回澄清页面
-    _justSubmittedClarification = true;
+    // 记录澄清提交时间戳：SSE 重连后短窗口内收到的 CLARIFYING 视为旧状态回放
+    _clarifySubmittedAt = Date.now();
     _showHomePanel('running');
     document.getElementById('htpTitle').textContent = '正在继续执行...';
     document.getElementById('htpSub').textContent = 'Planner 已收到答复，重新解析需求';
@@ -557,8 +562,8 @@ async function submitClarification(taskId) {
       body: JSON.stringify({ answer }),
     });
     toast('✅ 答复已提交，任务正在恢复执行', 'success');
-    // 设置竞态保护标记：防止 SSE 重连后读到旧的 CLARIFYING 状态又切回澄清页面
-    _sseJustClarified = true;
+    // 记录澄清提交时间戳：SSE 重连后短窗口内收到的 CLARIFYING 视为旧状态回放
+    _sseClarifySubmittedAt = Date.now();
     // 启动 SSE 监听任务恢复进度
     startSSE(taskId);
     // 刷新任务详情（此时状态已变为 RUNNING）

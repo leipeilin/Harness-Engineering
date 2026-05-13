@@ -5,8 +5,10 @@
 
 // 当前 SSE 订阅的任务 ID，用于防止旧连接回调污染新连接
 let _sseTaskId = null;
-// 竞态保护：刚提交完澄清答复，SSE 收到的 CLARIFYING 状态应忽略
-let _sseJustClarified = false;
+// 竞态保护：记录澄清提交的时间戳，用于区分「初始状态回放」和「二次澄清」
+// - 距提交 < 5s 内收到的 CLARIFYING 视为旧状态回放，忽略
+// - 距提交 ≥ 5s 或收到过 event/done 后的 CLARIFYING 视为合法的二次澄清
+let _sseClarifySubmittedAt = 0;
 
 /**
  * 启动 SSE 连接，监听指定任务的实时事件
@@ -39,6 +41,8 @@ function startSSE(taskId) {
 
     // 收到新事件：仅刷新侧边栏任务列表（轻量操作，不重建 SSE）
     if (msg.type === 'event') {
+      // 收到真实事件说明后台已开始执行，清除竞态保护窗口
+      _sseClarifySubmittedAt = 0;
       refreshTasks();
       return;
     }
@@ -60,9 +64,10 @@ function startSSE(taskId) {
     // 特例：CLARIFYING 状态需要完整刷新以展示澄清问题卡片
     if (msg.type === 'status' && taskId === currentTaskId) {
       if (msg.status === 'CLARIFYING') {
-        // 竞态保护：刚提交完澄清答复后，后台任务可能还没来得及更新状态
-        // 此时 SSE 推送的旧 CLARIFYING 状态应忽略，避免又切回澄清页面
-        if (_sseJustClarified) {
+        // 竞态保护：判断是「初始状态回放」还是「合法的二次澄清」
+        // 如果距离澄清提交时间 < 5s，说明是 SSE 连接建立时回放的旧状态，忽略
+        // 如果 ≥ 5s 或已清零（收到过 event），说明是后台执行完毕后的二次澄清
+        if (_sseClarifySubmittedAt > 0 && (Date.now() - _sseClarifySubmittedAt) < 5000) {
           return;
         }
         // 关闭 SSE（任务已暂停，不再有新事件）
@@ -72,8 +77,8 @@ function startSSE(taskId) {
         loadTaskDetail(taskId);
         refreshTasks();
       } else {
-        // 收到非 CLARIFYING 状态，说明后台已成功恢复，清除竞态保护标记
-        _sseJustClarified = false;
+        // 收到非 CLARIFYING 状态，说明后台已成功恢复，清除竞态保护窗口
+        _sseClarifySubmittedAt = 0;
         _updateGateProgress(msg.status, msg.current_gate);
         refreshTasks();
       }
