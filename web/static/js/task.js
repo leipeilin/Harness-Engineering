@@ -322,21 +322,21 @@ async function submitHomeClarification() {
   const btn = document.getElementById('htpClarifyBtn');
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 提交中...'; }
 
-  // 无论请求是否超时，先切换到 running 面板并重新订阅 SSE
-  // 原因：后端使用 BackgroundTasks，接口会立即返回，后台任务已经在执行
-  // 即使 apiFetch 超时（30s），后台任务仍在运行，不应停留在澄清界面
-  const _switchToRunning = () => {
-    // 记录澄清提交时间戳：SSE 重连后短窗口内收到的 CLARIFYING 视为旧状态回放
-    _clarifySubmittedAt = Date.now();
-    _showHomePanel('running');
-    document.getElementById('htpTitle').textContent = '正在继续执行...';
-    document.getElementById('htpSub').textContent = 'Planner 已收到答复，重新解析需求';
-    document.getElementById('htpLog').innerHTML = '';
-    _renderHtpPipeline('G0_Intake', 'RUNNING');
-    _startHomeSSE(_homeTaskId);
-    refreshTasks();
-  };
+  // ── 乐观更新：立即切换到 running 面板 ──────────────────────────
+  // 设计理念：后端使用 BackgroundTasks，API 只是"接收"答复然后立即返回。
+  // 即使 API 请求因网络问题失败/超时/被服务器 reload 中断，
+  // 只要后端曾收到请求，后台任务就已经在执行了。
+  // 因此前端应该乐观地切换状态，而不是等待 API 响应。
+  _clarifySubmittedAt = Date.now();
+  _showHomePanel('running');
+  document.getElementById('htpTitle').textContent = '正在继续执行...';
+  document.getElementById('htpSub').textContent = 'Planner 已收到答复，重新解析需求';
+  document.getElementById('htpLog').innerHTML = '';
+  _renderHtpPipeline('G0_Intake', 'RUNNING');
+  _startHomeSSE(_homeTaskId);
+  refreshTasks();
 
+  // ── 异步发起 API 请求（不阻塞 UI 切换）──────────────────────
   try {
     await apiFetch(`/api/tasks/${_homeTaskId}/clarify`, {
       method: 'POST',
@@ -344,15 +344,14 @@ async function submitHomeClarification() {
       body: JSON.stringify({ answer }),
     });
     toast('✅ 答复已提交，任务正在恢复执行', 'success');
-    _switchToRunning();
   } catch (e) {
-    // 超时错误：后台任务可能已经在运行，切换到 running 面板继续监听
-    if (e.message && e.message.includes('超时')) {
-      toast('⚠️ 请求超时，但任务可能已在后台恢复，继续监听中...', 'info');
-      _switchToRunning();
+    // 超时或网络错误：后台任务可能已经在运行，不回退 UI
+    if (e.message && (e.message.includes('超时') || e.message.includes('Failed to fetch'))) {
+      toast('⚠️ 网络异常，但任务可能已在后台恢复，继续监听中...', 'info');
     } else {
-      // 真实错误（如 4xx/5xx）：保留澄清界面，恢复按钮
+      // 真实的业务错误（如 4xx：任务状态不是 CLARIFYING）：回退到澄清界面
       toast('提交失败: ' + e.message, 'error');
+      _showHomePanel('clarifying');
       if (btn) { btn.disabled = false; btn.innerHTML = '✔ 提交答复'; }
     }
   }
@@ -555,6 +554,13 @@ async function submitClarification(taskId) {
     btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 提交中...';
   }
 
+  // ── 乐观更新：立即启动 SSE 并刷新详情 ──────────────────────────
+  // 不等待 API 响应，避免因网络中断/服务器 reload 导致 UI 卡死
+  _sseClarifySubmittedAt = Date.now();
+  startSSE(taskId);
+  loadTaskDetail(taskId);
+
+  // ── 异步发起 API 请求 ──────────────────────────────────────────
   try {
     await apiFetch(`/api/tasks/${taskId}/clarify`, {
       method: 'POST',
@@ -562,17 +568,13 @@ async function submitClarification(taskId) {
       body: JSON.stringify({ answer }),
     });
     toast('✅ 答复已提交，任务正在恢复执行', 'success');
-    // 记录澄清提交时间戳：SSE 重连后短窗口内收到的 CLARIFYING 视为旧状态回放
-    _sseClarifySubmittedAt = Date.now();
-    // 启动 SSE 监听任务恢复进度
-    startSSE(taskId);
-    // 刷新任务详情（此时状态已变为 RUNNING）
-    await loadTaskDetail(taskId);
   } catch (e) {
-    toast('提交失败: ' + e.message, 'error');
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = '✔ 提交答复';
+    if (e.message && (e.message.includes('超时') || e.message.includes('Failed to fetch'))) {
+      toast('⚠️ 网络异常，但任务可能已在后台恢复，继续监听中...', 'info');
+    } else {
+      toast('提交失败: ' + e.message, 'error');
+      // 业务错误：重新加载详情以恢复正确的 UI 状态
+      await loadTaskDetail(taskId);
     }
   }
 }
