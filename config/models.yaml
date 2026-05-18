@@ -66,5 +66,6 @@ cache:
 
 fallback_mode:
   # env HARNESS_LLM_FALLBACK=stub | strict
-  # 开发默认 stub：LLM 调用失败则退回 Agent Stub 实现
-  default: stub
+  # 默认 strict：LLM 调用失败直接终止任务，不静默降级到 Stub
+  # 仅在本地开发调试时可通过 env HARNESS_LLM_FALLBACK=stub 临时启用降级
+  default: strict

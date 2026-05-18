@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from textwrap import dedent
 from typing import Any
 
@@ -61,16 +62,31 @@ class SecurityReviewer(BaseAgent):
             "review_report_security.md",
             SECURITY_TEMPLATE.format(task_id=ctx.task_id),
         )
+        # 生产环境下 Stub 不应无条件放行；测试环境可通过 HARNESS_STUB_PASS=on 保持旧行为
+        stub_pass = os.environ.get("HARNESS_STUB_PASS", "").strip().lower() in ("on", "1", "true", "yes")
+        if stub_pass:
+            return AgentResult(
+                status="ok",
+                verdict="PASS",
+                artifacts=[art],
+                metrics={"findings": []},
+                reason_chain=[
+                    "SecurityReviewer(stub): 静态扫描未命中 P0 规则",
+                    "SecurityReviewer(stub): findings 为空，通过",
+                ],
+                next_hint="QA 进入测试阶段",
+            )
         return AgentResult(
             status="ok",
-            verdict="PASS",
+            verdict="FAIL",
             artifacts=[art],
             metrics={"findings": []},
             reason_chain=[
-                "SecurityReviewer(stub): 静态扫描未命中 P0 规则",
-                "SecurityReviewer(stub): findings 为空，通过",
+                "SecurityReviewer(stub): 当前走的是 Stub 降级路径，无法对产物做实质性安全评审",
+                "SecurityReviewer(stub): Stub 模式下不应无条件放行，verdict=FAIL 以阻断流水线",
+                "SecurityReviewer(stub): 请检查 LLM 配置（API Key / 网络连通性）后重试",
             ],
-            next_hint="QA 进入测试阶段",
+            next_hint="需修复 LLM 调用后重新执行",
         )
 
     # ── LLM 路径 ────────────────────────────────────────────

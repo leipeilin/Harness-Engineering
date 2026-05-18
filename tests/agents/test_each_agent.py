@@ -151,6 +151,7 @@ def test_code_reviewer_ok(iso_env):
         _msg("CodeReviewer", "G5_Review"),
         _build_ctx(art_root, task_id, "G5_Review", c),
     )
+    # conftest 设置了 HARNESS_STUB_PASS=on，Stub 路径返回 PASS
     assert result.verdict == "PASS"
     assert result.reason_chain
     assert any(a.path == "review_report.md" for a in result.artifacts)
@@ -164,6 +165,7 @@ def test_security_reviewer_ok(iso_env):
         _msg("SecurityReviewer", "G6_Security"),
         _build_ctx(art_root, task_id, "G6_Security", c),
     )
+    # conftest 设置了 HARNESS_STUB_PASS=on，Stub 路径返回 PASS
     assert result.verdict == "PASS"
     assert any(a.path == "review_report_security.md" for a in result.artifacts)
 
@@ -176,6 +178,7 @@ def test_qa_ok(iso_env):
         _msg("QA", "G7_Test"),
         _build_ctx(art_root, task_id, "G7_Test", c),
     )
+    # conftest 设置了 HARNESS_STUB_PASS=on，Stub 路径返回 PASS
     assert result.verdict == "PASS"
     paths = {a.path for a in result.artifacts}
     assert "test_report.md" in paths
@@ -273,3 +276,42 @@ def test_postcondition_failed_on_scope_violation(iso_env):
     ctx = _build_ctx(art_root, task_id, "G3_Gen", gen_c)
     with pytest.raises((PostconditionFailed, repo.OwnershipViolation)):
         RogueGenerator(gen_c).run(_msg("Generator", "G3_Gen"), ctx)
+
+
+# ── 生产模式：HARNESS_STUB_PASS 未设置时，批准类 Stub 应返回 FAIL ──
+def test_stub_approval_agents_fail_in_production_mode(iso_env, monkeypatch):
+    """当 HARNESS_STUB_PASS 未设置（生产环境）时，批准类 Agent 的 Stub 应返回 FAIL，
+    防止低质量产物无条件通过流水线。"""
+    art_root, task_id = iso_env
+    # 显式关闭 HARNESS_STUB_PASS，模拟生产环境
+    monkeypatch.delenv("HARNESS_STUB_PASS", raising=False)
+
+    _run_pipeline_up_to(art_root, task_id, "G5_Review")
+    cs = _contracts()
+
+    # CodeReviewer Stub 应返回 FAIL
+    cr_c = cs["code_reviewer"]
+    cr_result = AGENT_REGISTRY["CodeReviewer"](cr_c).run(
+        _msg("CodeReviewer", "G5_Review"),
+        _build_ctx(art_root, task_id, "G5_Review", cr_c),
+    )
+    assert cr_result.verdict == "FAIL"
+    assert any("Stub" in r or "stub" in r.lower() for r in cr_result.reason_chain)
+
+    # SecurityReviewer Stub 应返回 FAIL
+    sr_c = cs["security_reviewer"]
+    sr_result = AGENT_REGISTRY["SecurityReviewer"](sr_c).run(
+        _msg("SecurityReviewer", "G6_Security"),
+        _build_ctx(art_root, task_id, "G6_Security", sr_c),
+    )
+    assert sr_result.verdict == "FAIL"
+    assert any("Stub" in r or "stub" in r.lower() for r in sr_result.reason_chain)
+
+    # QA Stub 应返回 FAIL
+    qa_c = cs["qa"]
+    qa_result = AGENT_REGISTRY["QA"](qa_c).run(
+        _msg("QA", "G7_Test"),
+        _build_ctx(art_root, task_id, "G7_Test", qa_c),
+    )
+    assert qa_result.verdict == "FAIL"
+    assert any("Stub" in r or "stub" in r.lower() for r in qa_result.reason_chain)

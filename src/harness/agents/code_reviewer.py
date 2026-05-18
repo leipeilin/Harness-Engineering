@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from textwrap import dedent
 from typing import Any
 
@@ -56,15 +57,29 @@ class CodeReviewer(BaseAgent):
             "review_report.md",
             REVIEW_TEMPLATE.format(task_id=ctx.task_id),
         )
+        # 生产环境下 Stub 不应无条件放行；测试环境可通过 HARNESS_STUB_PASS=on 保持旧行为
+        stub_pass = os.environ.get("HARNESS_STUB_PASS", "").strip().lower() in ("on", "1", "true", "yes")
+        if stub_pass:
+            return AgentResult(
+                status="ok",
+                verdict="PASS",
+                artifacts=[art],
+                reason_chain=[
+                    "CodeReviewer(stub): 对 src/*.py 与 spec.md 交叉比对，contract 块字段一致",
+                    "CodeReviewer(stub): 未检出可读性/可测试性塌陷",
+                ],
+                next_hint="SecurityReviewer 开始安全评审",
+            )
         return AgentResult(
             status="ok",
-            verdict="PASS",
+            verdict="FAIL",
             artifacts=[art],
             reason_chain=[
-                "CodeReviewer(stub): 对 src/*.py 与 spec.md 交叉比对，contract 块字段一致",
-                "CodeReviewer(stub): 未检出可读性/可测试性塌陷",
+                "CodeReviewer(stub): 当前走的是 Stub 降级路径，无法对产物做实质性评审",
+                "CodeReviewer(stub): Stub 模式下不应无条件放行，verdict=FAIL 以阻断流水线",
+                "CodeReviewer(stub): 请检查 LLM 配置（API Key / 网络连通性）后重试",
             ],
-            next_hint="SecurityReviewer 开始安全评审",
+            next_hint="需修复 LLM 调用后重新执行",
         )
 
     # ── LLM 路径 ────────────────────────────────────────────

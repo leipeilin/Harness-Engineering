@@ -17,7 +17,6 @@ import os
 import re
 from textwrap import dedent
 from typing import Any
-
 from harness.agents.base import AgentContext, BaseAgent
 from harness.contracts.hemcp import AgentResult, HEMessage
 from harness.agents.prompts import render
@@ -70,12 +69,38 @@ class QA(BaseAgent):
     # ── Stub 路径 ────────────────────────────────────────────
     def _act(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         test_rel = f"tests/{ctx.task_id}_test_hello.py"
+        # 生产环境下 Stub 不应无条件放行；测试环境可通过 HARNESS_STUB_PASS=on 保持旧行为
+        stub_pass = os.environ.get("HARNESS_STUB_PASS", "").strip().lower() in ("on", "1", "true", "yes")
+        if stub_pass:
+            coverage = {
+                "task_id": ctx.task_id,
+                "line_coverage": 1.0,
+                "branch_coverage": 1.0,
+                "threshold": _DEFAULT_COVERAGE_THRESHOLD,
+                "status": "PASS",
+            }
+            arts = [
+                self.write(ctx, test_rel, TEST_TEMPLATE),
+                self.write(ctx, "test_report.md", REPORT_TEMPLATE.format(task_id=ctx.task_id)),
+                self.write(ctx, "coverage_report.json", json.dumps(coverage, indent=2)),
+            ]
+            return AgentResult(
+                status="ok",
+                verdict="PASS",
+                artifacts=arts,
+                metrics={"coverage": 1.0, "passed": 1, "failed": 0},
+                reason_chain=[
+                    "QA(stub): 按 spec.md 的 acceptance_criteria 生成 1 条测试",
+                    "QA(stub): coverage 100% 超过 60% 阈值",
+                ],
+                next_hint="Observer 生成交付报告",
+            )
         coverage = {
             "task_id": ctx.task_id,
-            "line_coverage": 1.0,
-            "branch_coverage": 1.0,
+            "line_coverage": 0.0,
+            "branch_coverage": 0.0,
             "threshold": _DEFAULT_COVERAGE_THRESHOLD,
-            "status": "PASS",
+            "status": "FAIL",
         }
         arts = [
             self.write(ctx, test_rel, TEST_TEMPLATE),
@@ -84,14 +109,15 @@ class QA(BaseAgent):
         ]
         return AgentResult(
             status="ok",
-            verdict="PASS",
+            verdict="FAIL",
             artifacts=arts,
-            metrics={"coverage": 1.0, "passed": 1, "failed": 0},
+            metrics={"coverage": 0.0, "passed": 0, "failed": 0},
             reason_chain=[
-                "QA: 按 spec.md 的 acceptance_criteria 生成 1 条测试",
-                "QA: coverage 100% 超过 60% 阈值",
+                "QA(stub): 当前走的是 Stub 降级路径，无法对产物做实质性测试评审",
+                "QA(stub): Stub 模式下不应无条件放行，verdict=FAIL 以阻断流水线",
+                "QA(stub): 请检查 LLM 配置（API Key / 网络连通性）后重试",
             ],
-            next_hint="Observer 生成交付报告",
+            next_hint="需修复 LLM 调用后重新执行",
         )
 
     # ── LLM 路径 ────────────────────────────────────────────

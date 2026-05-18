@@ -17,3 +17,8 @@ os.environ.setdefault("HARNESS_LLM_AGENT_SECURITYREVIEWER", "off")
 os.environ.setdefault("HARNESS_LLM_AGENT_QA", "off")
 os.environ.setdefault("HARNESS_LLM_AGENT_DEBUGGER", "off")
 os.environ.setdefault("HARNESS_LLM_AGENT_OBSERVER", "off")
+
+# 测试环境下允许 Stub 路径的批准类 Agent（CodeReviewer/SecurityReviewer/QA）返回 PASS，
+# 以保证 orchestrator 路由集成测试能跑通全链路。
+# 生产环境不设置此变量，Stub 会返回 FAIL 阻断流水线，防止低质量产物通过。
+os.environ.setdefault("HARNESS_STUB_PASS", "on")

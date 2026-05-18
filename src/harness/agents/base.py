@@ -161,15 +161,15 @@ class BaseAgent(ABC):
     # ── 统一入口 ────────────────────────────────────────────
     def run(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         self.pre_run(ctx)
+        fallback_reason: str | None = None  # 记录降级原因（None 表示未降级）
+
         if self._llm_enabled():
             try:
                 result = self._act_llm(msg, ctx)
             except NotImplementedError:
                 # 合约开了 LLM 但子类未实现 —— 记录告警后降级 Stub
-                logger.warning(
-                    "%s 合约启用 LLM 但未实现 _act_llm，降级到 Stub",
-                    self.name,
-                )
+                fallback_reason = f"{self.name} 合约启用 LLM 但未实现 _act_llm"
+                logger.warning("%s，降级到 Stub", fallback_reason)
                 result = self._act(msg, ctx)
             except Exception as exc:
                 # 由 fallback 策略决定是否降级 Stub
@@ -188,15 +188,27 @@ class BaseAgent(ABC):
                     raise LLMFallbackDisabled(
                         f"{self.name} LLM 调用失败且 fallback=strict：{exc}"
                     ) from exc
-                logger.warning(
-                    "%s LLM 调用失败，按 fallback=%s 降级 Stub：%s",
-                    self.name,
-                    mode,
-                    exc,
+                fallback_reason = (
+                    f"{self.name} LLM 调用失败（{type(exc).__name__}: {str(exc)[:200]}），"
+                    f"按 fallback={mode} 降级 Stub"
                 )
+                logger.warning("%s", fallback_reason)
                 result = self._act(msg, ctx)
         else:
+            fallback_reason = f"{self.name} LLM 未启用（llm_enabled=false），走 Stub 路径"
             result = self._act(msg, ctx)
+
+        # 若发生了降级，在 result 中注入降级标记，确保前端/审计可追踪
+        if fallback_reason is not None:
+            result.reason_chain = [
+                f"⚠️ STUB_FALLBACK: {fallback_reason}",
+                *list(result.reason_chain or []),
+            ]
+            metrics = dict(result.metrics or {})
+            metrics["llm_fallback"] = True
+            metrics["fallback_reason"] = fallback_reason
+            result.metrics = metrics
+
         self.post_run(ctx, result.artifacts, result.status)
         return result
 

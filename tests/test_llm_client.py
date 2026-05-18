@@ -314,11 +314,11 @@ def test_agent_llm_toggle(temp_db, monkeypatch):
 # ── 测试：fallback 模式读取 ───────────────────────────────
 def test_fallback_mode(temp_db, monkeypatch):
     cfg = load_llm_config(force=True)
-    assert cfg.fallback_mode == "stub"
-    monkeypatch.setenv("HARNESS_LLM_FALLBACK", "strict")
     assert cfg.fallback_mode == "strict"
     monkeypatch.setenv("HARNESS_LLM_FALLBACK", "stub")
     assert cfg.fallback_mode == "stub"
+    monkeypatch.setenv("HARNESS_LLM_FALLBACK", "strict")
+    assert cfg.fallback_mode == "strict"
 
 
 # ── 测试：cache 可一键禁用 ────────────────────────────────
