@@ -457,6 +457,7 @@ async def task_stream(task_id: str):
     async def event_generator() -> AsyncGenerator[str, None]:
         # 先推送当前已有的事件
         events = repo.list_events(task_id)
+        last_seq = 0
         for e in events:
             data = json.dumps({
                 "type": "event",
@@ -468,10 +469,16 @@ async def task_stream(task_id: str):
                 "created_at": _fmt_dt(e.created_at),
             }, ensure_ascii=False)
             yield f"data: {data}\n\n"
+            if e.seq > last_seq:
+                last_seq = e.seq
 
         # 推送当前任务状态
         t = repo.get_task(task_id)
+        last_status = None
+        last_gate = None
         if t:
+            last_status = t.status
+            last_gate = t.current_gate
             status_data = json.dumps({
                 "type": "status",
                 "status": t.status,
@@ -483,16 +490,73 @@ async def task_stream(task_id: str):
         if t and t.status in ("DONE", "FAILED"):
             _sse_subscribers.get(task_id, []).remove(queue)
             return
-        # 等待新事件
+
+        # 主循环：双通道驱动
+        # ① 等待 push 队列中的主动消息（_broadcast_sse 推送的状态/done/error）
+        # ② 每秒 polling DB，主动捞 last_seq 之后的新事件 + 探测 status 变化
+        # 这样即使 orchestrator 在同步线程里写 append_event 没有走 SSE 队列，
+        # 前端也能在 ~1s 内收到事件，避免长时间卡死在旧视图。
+        POLL_INTERVAL = 1.0
+        IDLE_TIMEOUT = 30.0  # 多久没收到任何东西就发一次 ping
+        last_activity = asyncio.get_event_loop().time()
         try:
             while True:
                 try:
-                    msg = await asyncio.wait_for(queue.get(), timeout=30.0)
+                    msg = await asyncio.wait_for(queue.get(), timeout=POLL_INTERVAL)
                     yield f"data: {json.dumps(msg, ensure_ascii=False)}\n\n"
+                    last_activity = asyncio.get_event_loop().time()
                     if msg.get("type") in ("done", "error"):
                         break
+                    continue
                 except asyncio.TimeoutError:
+                    pass
+
+                # —— polling 路径 ——
+                new_events = repo.list_events(task_id)
+                pushed_any = False
+                for e in new_events:
+                    if e.seq <= last_seq:
+                        continue
+                    data = json.dumps({
+                        "type": "event",
+                        "seq": e.seq,
+                        "kind": e.kind,
+                        "gate": e.gate,
+                        "agent": e.agent,
+                        "payload": e.payload,
+                        "created_at": _fmt_dt(e.created_at),
+                    }, ensure_ascii=False)
+                    yield f"data: {data}\n\n"
+                    last_seq = e.seq
+                    pushed_any = True
+
+                # 检查任务状态变化
+                cur_t = repo.get_task(task_id)
+                if cur_t is not None and (
+                    cur_t.status != last_status or cur_t.current_gate != last_gate
+                ):
+                    last_status = cur_t.status
+                    last_gate = cur_t.current_gate
+                    status_data = json.dumps({
+                        "type": "status",
+                        "status": cur_t.status,
+                        "current_gate": cur_t.current_gate,
+                    }, ensure_ascii=False)
+                    yield f"data: {status_data}\n\n"
+                    pushed_any = True
+
+                # 终态检测：DONE/FAILED 直接结束流
+                if cur_t is not None and cur_t.status in ("DONE", "FAILED"):
+                    yield f"data: {json.dumps({'type': 'done', 'task_id': task_id}, ensure_ascii=False)}\n\n"
+                    break
+
+                if pushed_any:
+                    last_activity = asyncio.get_event_loop().time()
+
+                # idle 心跳
+                if asyncio.get_event_loop().time() - last_activity >= IDLE_TIMEOUT:
                     yield "data: {\"type\": \"ping\"}\n\n"
+                    last_activity = asyncio.get_event_loop().time()
         finally:
             subs = _sse_subscribers.get(task_id, [])
             if queue in subs:
