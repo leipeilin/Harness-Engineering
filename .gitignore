@@ -28,5 +28,13 @@ tmp/*
 .DS_Store
 harness-engineering.code-workspace
 
+# ── Frontend (Vue3+Vite) ──
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+# Web UI 构建产物（由 make web-build 生成）
+web/static/*
+!web/static/.gitkeep
+
 # —— CODEBUDDY ——
 .codebuddy

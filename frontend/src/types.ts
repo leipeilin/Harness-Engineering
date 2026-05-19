@@ -1,0 +1,142 @@
+// 与后端 web/server.py 的 Pydantic 模型一一对应
+// 任何字段调整都要求两端同步更新
+
+export type TaskStatus =
+  | "INTAKE"
+  | "RUNNING"
+  | "CLARIFYING"
+  | "REVIEWING"
+  | "DONE"
+  | "FAILED"
+  | string; // 兜底兼容未知后端状态
+
+export interface Task {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  current_gate: string;
+  created_at: string;
+  updated_at: string;
+  cost_used_usd: number;
+  budget_usd: number;
+  clarification_questions?: string[] | null;
+}
+
+export interface TaskEvent {
+  id: number | null;
+  seq: number;
+  kind: string;
+  gate: string | null;
+  agent: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface Artifact {
+  path: string;
+  owner_agent: string;
+  size_bytes: number;
+  hash: string;
+  created_at: string;
+}
+
+export interface LLMCall {
+  id: number | null;
+  agent: string;
+  gate: string | null;
+  model: string;
+  tokens_in: number;
+  tokens_out: number;
+  usd: number;
+  cache_hit: boolean;
+  status: string;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface SpecRevision {
+  id: number | null;
+  task_id: string;
+  version: number;
+  status: string;
+  feedback: string | null;
+  spec_content: string;
+  interfaces_content: string;
+  feasibility_content: string;
+  created_at: string;
+}
+
+export interface GlobalStats {
+  total_tasks: number;
+  done: number;
+  failed: number;
+  running: number;
+  total_cost_usd: number;
+}
+
+// SSE 推送的消息类型（联合类型，覆盖 server.py 中所有分支）
+export type SSEMessage =
+  | { type: "event"; seq: number; kind: string; gate: string | null; agent: string | null; payload: Record<string, unknown>; created_at: string }
+  | { type: "status"; status: TaskStatus; current_gate: string }
+  | { type: "done"; task_id: string }
+  | { type: "error"; message: string }
+  | { type: "ping" };
+
+// 9-Gate 流水线的固定阶段定义（与 docs / orchestrator 一致）
+export interface GateDef {
+  code: string;        // G0..G8
+  name: string;        // Intake/Plan/...
+  fullName: string;    // 中文长名
+  description: string;
+}
+
+export const GATE_DEFS: readonly GateDef[] = [
+  { code: "G0", name: "Intake",   fullName: "需求录入", description: "解析用户需求并生成 TaskCard" },
+  { code: "G1", name: "Plan",     fullName: "任务拆解", description: "Planner 拆分子任务" },
+  { code: "G2", name: "Arch",     fullName: "架构设计", description: "Architect 输出 Spec / 接口 / 可行性" },
+  { code: "G3", name: "Gen",      fullName: "代码生成", description: "Generator 生成业务代码" },
+  { code: "G4", name: "Review",   fullName: "代码审查", description: "Code Reviewer 审查质量" },
+  { code: "G5", name: "Security", fullName: "安全审查", description: "Security Reviewer 审查风险" },
+  { code: "G6", name: "QA",       fullName: "测试验证", description: "QA 编写并执行测试" },
+  { code: "G7", name: "Debug",    fullName: "缺陷修复", description: "Debugger 闭环失败用例" },
+  { code: "G8", name: "Deliver",  fullName: "交付归档", description: "Observer 生成交付物" },
+] as const;
+
+export function gateIndex(gateCode: string | null | undefined): number {
+  if (!gateCode) return -1;
+  const i = GATE_DEFS.findIndex((g) => g.code === gateCode);
+  return i;
+}
+
+// UI 内部使用的对话消息（与 SSE event 不是一个东西，由 store 派生）
+export type ChatRole = "system" | "agent" | "user" | "card";
+
+export interface BaseMessage {
+  id: string;
+  role: ChatRole;
+  ts: number;
+}
+export interface TextMessage extends BaseMessage {
+  role: "system" | "agent" | "user";
+  text: string;
+  agent?: string | null;
+  gate?: string | null;
+}
+export interface CardMessage extends BaseMessage {
+  role: "card";
+  card:
+    | { type: "clarification"; questions: string[] }
+    | { type: "spec_review"; revision: SpecRevision }
+    | { type: "done"; taskId: string }
+    | { type: "failed"; message: string }
+    | { type: "gate_progress"; gate: string; status: "started" | "completed" };
+}
+export type ChatMessage = TextMessage | CardMessage;
+
+// Composer 的输入态（决定输入框语义）
+export type ComposerMode =
+  | { kind: "idle" }                 // 无任务 → 提交需求
+  | { kind: "clarifying"; taskId: string }
+  | { kind: "reviewing"; taskId: string; revision: SpecRevision }
+  | { kind: "running"; taskId: string }   // 任务在跑，禁用
+  | { kind: "terminal"; taskId: string; status: "DONE" | "FAILED" }; // 终态

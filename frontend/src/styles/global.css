@@ -1,0 +1,67 @@
+/* ─────────────────────────────────────────────
+ * 全局样式 — 自动跟随系统深浅色
+ * 通过 CSS 自定义属性 + prefers-color-scheme 实现
+ * ───────────────────────────────────────────── */
+
+:root {
+  color-scheme: light dark;
+  /* 浅色（默认） */
+  --bg: #f7f8fb;
+  --surface-0: #ffffff;
+  --surface-1: #ffffff;
+  --surface-2: #f1f3f8;
+  --surface-3: #e6e9f2;
+  --border-1: #e5e7eb;
+  --text-1: #111827;
+  --text-2: #4b5563;
+  --text-3: #9ca3af;
+  --brand-500: #6366f1;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b0d12;
+    --surface-0: #11141b;
+    --surface-1: #161a23;
+    --surface-2: #1d212c;
+    --surface-3: #262b38;
+    --border-1: #262b38;
+    --text-1: #e7eaf0;
+    --text-2: #a8aebb;
+    --text-3: #6b7280;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body, #app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+}
+body {
+  font-family: "Inter", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--text-1);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 8px;
+  border: 2px solid var(--bg);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--text-3); }
+
+/* utility */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+/* 全局过渡 */
+.fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }

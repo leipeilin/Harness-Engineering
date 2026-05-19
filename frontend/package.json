@@ -1,0 +1,30 @@
+{
+  "name": "harness-engineering-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Harness Engineering 9-Gate Multi-Agent Platform - Web UI",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "type-check": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "highlight.js": "^11.10.0",
+    "markdown-it": "^14.1.0",
+    "pinia": "^2.2.6",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2",
+    "@types/node": "^22.10.0",
+    "@unocss/reset": "^0.65.1",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "@vue/tsconfig": "^0.7.0",
+    "typescript": "~5.6.3",
+    "unocss": "^0.65.1",
+    "vite": "^6.0.3",
+    "vue-tsc": "^2.1.10"
+  }
+}

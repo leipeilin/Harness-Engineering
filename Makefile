@@ -13,9 +13,10 @@
 #   make demo-real       # 跑一次真 LLM 端到端 demo（需 .env.local）
 
 PYTHON ?= python3
+NPM    ?= npm
 SAMPLE_SPEC := docs/samples/spec-sample-taskflow.md
 
-.PHONY: install install-web sync check validate lint-contracts bootstrap e2e ci demo-stub demo-real web web-test help
+.PHONY: install install-web sync check validate lint-contracts bootstrap e2e ci demo-stub demo-real web web-build web-dev web-test help
 
 help:
 	@echo "Targets:"
@@ -30,7 +31,9 @@ help:
 	@echo "  ci              PR 流水线推荐入口"
 	@echo "  demo-stub       Stub 模式端到端 demo（离线 / 无 Key）"
 	@echo "  demo-real       真 LLM 模式端到端 demo（需 .env.local 中 DEEPSEEK_API_KEY）"
-	@echo "  web             启动 Web UI 服务（http://localhost:8080）"
+	@echo "  web             启动 Web UI 服务（http://localhost:8080，需先 web-build）"
+	@echo "  web-build       构建前端 SPA（Vue3+Vite）至 web/static/"
+	@echo "  web-dev         启动前端 Vite 开发服务器（自带 HMR + API 代理）"
 	@echo "  web-test        运行 Playwright 浏览器端到端测试"
 
 install:
@@ -69,12 +72,24 @@ demo-stub: bootstrap
 demo-real: bootstrap
 	bash scripts/demo_run.sh --mode=real $(REQ)
 
+web-build:
+	cd frontend && $(NPM) install && $(NPM) run build
+
+web-dev:
+	cd frontend && $(NPM) install && $(NPM) run dev
+
 web: bootstrap
+	@if [ ! -f "web/static/index.html" ]; then \
+		echo "[web] 前端产物不存在，先执行 make web-build..."; \
+		$(MAKE) web-build; \
+	fi
 	$(PYTHON) -m uvicorn web.server:app --host 0.0.0.0 --port 8080 --reload \
 		--reload-exclude 'artifacts/**' \
 		--reload-exclude 'var/**' \
 		--reload-exclude 'tmp/**' \
-		--reload-exclude 'test_output/**'
+		--reload-exclude 'test_output/**' \
+		--reload-exclude 'frontend/**' \
+		--reload-exclude 'web/static/**'
 
 web-test:
 	$(PYTHON) -m pytest web/tests/ -v --tb=short
