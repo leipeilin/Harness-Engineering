@@ -1505,6 +1505,28 @@ tbody tr:hover td { background: var(--bg3); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
+/* 子面板切换过渡 */
+.htp-running, .htp-clarifying, .htp-reviewing, .htp-done, .htp-failed {
+  animation: htpFadeIn 0.25s ease;
+}
+@keyframes htpFadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.htp-running.hidden, .htp-clarifying.hidden, .htp-reviewing.hidden,
+.htp-done.hidden, .htp-failed.hidden {
+  display: none;
+}
+
+/* 状态切换闪烁脉冲（提示用户面板已更新）*/
+@keyframes htpHighlight {
+  0%   { box-shadow: 0 0 0 0 rgba(168, 85, 247, 0.3); }
+  100% { box-shadow: 0 0 0 16px rgba(168, 85, 247, 0); }
+}
+.htp-pulse {
+  animation: htpHighlight 1s ease-out;
+}
+
 /* ── 通用 header ── */
 .htp-header {
   display: flex;

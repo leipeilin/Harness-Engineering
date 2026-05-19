@@ -242,27 +242,47 @@ def _create_task_record(requirement: str) -> str:
     return task_id
 
 
+async def _broadcast_terminal_status(task_id: str) -> None:
+    """统一推送任务终态或中间暂停态。
+
+    统一处理 4 种状态：
+    - CLARIFYING → 推送 status 消息，前端划到澄清面板
+    - REVIEWING  → 推送 status 消息，前端划到审阅面板
+    - FAILED     → 推送 error 消息并携带原因
+    - 其他 (DONE) → 推送 done 消息
+    """
+    task = repo.get_task(task_id)
+    if task is None:
+        await _broadcast_sse(task_id, {"type": "error", "message": "任务不存在"})
+        return
+    if task.status == "CLARIFYING":
+        await _broadcast_sse(task_id, {
+            "type": "status",
+            "status": "CLARIFYING",
+            "current_gate": task.current_gate,
+        })
+    elif task.status == "REVIEWING":
+        await _broadcast_sse(task_id, {
+            "type": "status",
+            "status": "REVIEWING",
+            "current_gate": task.current_gate,
+        })
+    elif task.status == "FAILED":
+        await _broadcast_sse(task_id, {
+            "type": "error",
+            "message": f"任务执行失败（{task.current_gate}）",
+        })
+    else:
+        await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
+
+
 async def _run_task_background(tmp_path: str, task_id: str):
     """后台异步运行任务（task_id 已由 submit_task 同步创建）。"""
     loop = asyncio.get_running_loop()
     try:
         await loop.run_in_executor(None, _run_orchestrator, tmp_path, task_id)
-        # 检查任务最终状态：CLARIFYING/REVIEWING 需要用户交互，不能当作 done 处理
-        task = repo.get_task(task_id)
-        if task and task.status == "CLARIFYING":
-            await _broadcast_sse(task_id, {
-                "type": "status",
-                "status": "CLARIFYING",
-                "current_gate": task.current_gate,
-            })
-        elif task and task.status == "REVIEWING":
-            await _broadcast_sse(task_id, {
-                "type": "status",
-                "status": "REVIEWING",
-                "current_gate": task.current_gate,
-            })
-        else:
-            await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
+        # 统一使用 _broadcast_terminal_status 处理所有状态
+        await _broadcast_terminal_status(task_id)
     except Exception as e:
         await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
     finally:
@@ -280,16 +300,8 @@ async def _resume_after_clarification(task_id: str, answer: str):
     loop = asyncio.get_running_loop()
     try:
         await loop.run_in_executor(None, _do_resume_clarification, task_id, answer)
-        # 检查任务最终状态：Planner 可能再次提出澄清（二次澄清场景）
-        task = repo.get_task(task_id)
-        if task and task.status == "CLARIFYING":
-            await _broadcast_sse(task_id, {
-                "type": "status",
-                "status": "CLARIFYING",
-                "current_gate": task.current_gate,
-            })
-        else:
-            await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
+        # 检查任务最终状态：分别处理 CLARIFYING/REVIEWING/RUNNING/DONE/FAILED
+        await _broadcast_terminal_status(task_id)
     except Exception as e:
         await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
     finally:
@@ -627,23 +639,8 @@ async def _resume_after_spec_review(task_id: str, approved: bool, feedback: str)
         await loop.run_in_executor(
             None, _do_resume_spec_review, task_id, approved, feedback
         )
-        # 检查任务最终状态
-        task = repo.get_task(task_id)
-        if task and task.status == "REVIEWING":
-            # Architect 再次生成 spec，仍需审阅
-            await _broadcast_sse(task_id, {
-                "type": "status",
-                "status": "REVIEWING",
-                "current_gate": task.current_gate,
-            })
-        elif task and task.status == "CLARIFYING":
-            await _broadcast_sse(task_id, {
-                "type": "status",
-                "status": "CLARIFYING",
-                "current_gate": task.current_gate,
-            })
-        else:
-            await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
+        # 统一使用 _broadcast_terminal_status 处理所有状态
+        await _broadcast_terminal_status(task_id)
     except Exception as e:
         await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
     finally:

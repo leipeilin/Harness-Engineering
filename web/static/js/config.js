@@ -37,3 +37,16 @@ const STATUS_CLASS_MAP = {
   REVIEWING: 'reviewing',
   STALE: 'stale',
 };
+
+/** Gate 进度提示文案 —— 让用户了解每个阶段在做什么 */
+const _GATE_PROGRESS_HINTS = {
+  G0_Intake:    { title: '需求接入中...',    sub: 'Orchestrator 正在创建任务记录' },
+  G1_Plan:      { title: '正在规划任务...',  sub: 'Planner 正在解析需求并生成任务卡' },
+  G2_Arch:      { title: '正在设计架构...',  sub: 'Architect 正在生成规格文档与接口定义' },
+  G3_Gen:       { title: '正在生成代码...',  sub: 'Generator 正在按 spec 生成源码' },
+  G4_LintBuild: { title: '正在 Lint / 构建...', sub: 'Generator 正在执行代码检查与构建' },
+  G5_Review:    { title: '正在评审代码...',  sub: 'CodeReviewer 正在检查代码质量' },
+  G6_Security:  { title: '正在安全扫描...',  sub: 'SecurityReviewer 正在排查安全风险' },
+  G7_Test:      { title: '正在执行测试...',  sub: 'QA 正在跑测试用例与覆盖率分析' },
+  G8_Deliver:   { title: '正在交付...',      sub: 'Observer 正在生成交付报告' },
+};

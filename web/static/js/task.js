@@ -104,11 +104,17 @@ function switchTab(tab) {
 
 // 当前首页正在跟踪的任务 ID
 let _homeTaskId = null;
+// 防重复提交锁：避免用户连点产生多个并发请求
+let _submitLock = false;
+// 澄清提交锁
+let _clarifyLock = false;
 
 async function submitTask() {
+  if (_submitLock) return;  // 防止连点重复提交
   const req = document.getElementById('requirementInput').value.trim();
   if (!req) { toast('请输入需求内容', 'error'); return; }
 
+  _submitLock = true;
   const btn = document.getElementById('submitBtn');
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 提交中...';
@@ -141,6 +147,7 @@ async function submitTask() {
     toast('提交失败: ' + e.message, 'error');
     btn.disabled = false;
     btn.innerHTML = '▶ 提交任务';
+    _submitLock = false;
   }
   // 注意：btn 在 running 状态下不恢复，等任务结束后 resetHomeToIdle 恢复
 }
@@ -158,12 +165,20 @@ function _showHomePanel(state) {
     document.getElementById(id).classList.add('hidden');
   });
   const map = { running:'htpRunning', clarifying:'htpClarifying', reviewing:'htpReviewing', done:'htpDone', failed:'htpFailed' };
-  if (map[state]) document.getElementById(map[state]).classList.remove('hidden');
+  if (map[state]) {
+    const el = document.getElementById(map[state]);
+    el.classList.remove('hidden');
+    // 触发高亮动画（清除后重新添加，确保每次切换都重放）
+    el.classList.remove('htp-pulse');
+    void el.offsetWidth;  // 强制重排
+    el.classList.add('htp-pulse');
+  }
 }
 
 function resetHomeToIdle() {
   _homeTaskId = null;
   if (_homeSseSource) { _homeSseSource.close(); _homeSseSource = null; }
+  _stopHomeStatusPolling();
   // 恢复 Hero 输入区
   document.getElementById('heroInputBox').closest('.hero-input-wrap').style.display = '';
   document.getElementById('heroPipelineStatic').style.display = '';
@@ -171,6 +186,8 @@ function resetHomeToIdle() {
   // 恢复提交按钮
   const btn = document.getElementById('submitBtn');
   if (btn) { btn.disabled = false; btn.innerHTML = '▶ 提交任务'; }
+  // 解锁澄清按钮，避免 stale 状态保留
+  _unlockClarifyButton();
   // 聚焦输入框
   setTimeout(() => { const ta = document.getElementById('requirementInput'); if (ta) ta.focus(); }, 50);
 }
@@ -206,6 +223,8 @@ let _clarifySubmittedAt = 0;
 
 function _startHomeSSE(taskId) {
   if (_homeSseSource) { _homeSseSource.close(); _homeSseSource = null; }
+  // 启动 SSE 时先停止轮询（如果之前启动了），避免重复
+  _stopHomeStatusPolling();
   const source = new EventSource(`${API}/api/tasks/${encodeURIComponent(taskId)}/stream`);
   _homeSseSource = source;
 
@@ -223,8 +242,9 @@ function _startHomeSSE(taskId) {
       // 更新进度条
       if (msg.kind === 'gate_enter' && msg.gate) {
         _renderHtpPipeline(msg.gate, 'RUNNING');
-        document.getElementById('htpTitle').textContent = `正在执行 ${msg.gate}...`;
-        document.getElementById('htpSub').textContent = `Agent 处理中`;
+        const gateInfo = _GATE_PROGRESS_HINTS[msg.gate] || { title: `正在执行 ${msg.gate}...`, sub: 'Agent 处理中' };
+        document.getElementById('htpTitle').textContent = gateInfo.title;
+        document.getElementById('htpSub').textContent = gateInfo.sub;
       }
       refreshTasks();
       return;
@@ -273,12 +293,69 @@ function _startHomeSSE(taskId) {
 
     if (msg.type === 'error') {
       source.close(); _homeSseSource = null;
+      _stopHomeStatusPolling();
       _showHomeFailed(msg.message || '未知错误');
       refreshTasks();
     }
   };
 
-  source.onerror = () => { source.close(); _homeSseSource = null; };
+  source.onerror = () => {
+    // SSE 连接异常（服务器 reload / 网络抖动 / 浏览器节流）
+    // 兜底策略：关闭连接 + 启动状态轮询，避免 UI 卡住
+    if (source !== _homeSseSource) return;
+    source.close();
+    _homeSseSource = null;
+    _startHomeStatusPolling(taskId);
+  };
+}
+
+// ── 首页状态轮询兜底（SSE 失效时的安全网）─────────────────
+
+let _homeStatusPollTimer = null;
+
+/**
+ * 启动状态轮询：每 3 秒主动拉一次任务状态，
+ * 确保即使 SSE 断开也能感知 RUNNING → CLARIFYING/REVIEWING/DONE 的转换
+ */
+function _startHomeStatusPolling(taskId) {
+  if (_homeStatusPollTimer) return;  // 已在轮询中
+  _homeStatusPollTimer = setInterval(async () => {
+    if (_homeTaskId !== taskId) {
+      _stopHomeStatusPolling();
+      return;
+    }
+    try {
+      const task = await apiFetch(`/api/tasks/${taskId}`);
+      if (task.status === 'CLARIFYING') {
+        _stopHomeStatusPolling();
+        _showHomeClarifying(task);
+      } else if (task.status === 'REVIEWING') {
+        _stopHomeStatusPolling();
+        _showHomeReviewing(task);
+      } else if (task.status === 'DONE') {
+        _stopHomeStatusPolling();
+        _showHomeDone(task);
+      } else if (task.status === 'FAILED') {
+        _stopHomeStatusPolling();
+        _showHomeFailed(`任务执行失败（${task.current_gate}）`);
+      } else if (task.status === 'RUNNING') {
+        // 仍在执行：刷新进度条和侧边栏
+        _renderHtpPipeline(task.current_gate, 'RUNNING');
+        // 尝试重连 SSE（可能已恢复）
+        if (!_homeSseSource) _startHomeSSE(taskId);
+      }
+      refreshTasks();
+    } catch (e) {
+      // 单次失败容忍：保持轮询继续尝试
+    }
+  }, 3000);
+}
+
+function _stopHomeStatusPolling() {
+  if (_homeStatusPollTimer) {
+    clearInterval(_homeStatusPollTimer);
+    _homeStatusPollTimer = null;
+  }
 }
 
 function _appendHtpLog(msg) {
@@ -322,15 +399,17 @@ function _showHomeFailed(reason) {
 }
 
 async function submitHomeClarification() {
+  if (_clarifyLock) return;  // 防重复提交
   const input = document.getElementById('htpClarifyInput');
   if (!input || !_homeTaskId) return;
   const answer = input.value.trim();
   if (!answer) { toast('请输入澄清答复内容', 'error'); return; }
 
+  _clarifyLock = true;
   const btn = document.getElementById('htpClarifyBtn');
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 提交中...'; }
 
-  // ── 乐观更新：立即切换到 running 面板 ──────────────────────────
+  // ── 乐观更新：立即切换到 running 面板 ────────────────────────────
   // 设计理念：后端使用 BackgroundTasks，API 只是"接收"答复然后立即返回。
   // 即使 API 请求因网络问题失败/超时/被服务器 reload 中断，
   // 只要后端曾收到请求，后台任务就已经在执行了。
@@ -342,9 +421,11 @@ async function submitHomeClarification() {
   document.getElementById('htpLog').innerHTML = '';
   _renderHtpPipeline('G0_Intake', 'RUNNING');
   _startHomeSSE(_homeTaskId);
+  // 同时启动轮询兑底，避免 SSE 在服务器 reload 后幽默失效
+  _startHomeStatusPolling(_homeTaskId);
   refreshTasks();
 
-  // ── 异步发起 API 请求（不阻塞 UI 切换）──────────────────────
+  // ── 异步发起 API 请求（不阻塞 UI 切换）─────────────────────
   try {
     await apiFetch(`/api/tasks/${_homeTaskId}/clarify`, {
       method: 'POST',
@@ -357,14 +438,26 @@ async function submitHomeClarification() {
     if (e.message && (e.message.includes('超时') || e.message.includes('Failed to fetch'))) {
       toast('⚠️ 网络异常，但任务可能已在后台恢复，继续监听中...', 'info');
     } else {
-      // 真实的业务错误（如 4xx：任务状态不是 CLARIFYING）：回退到澄清界面
+      // 真实的业务错误（如4xx：任务状态不是 CLARIFYING）：回退到澄清界面
       toast('提交失败: ' + e.message, 'error');
       _showHomePanel('clarifying');
-      if (btn) { btn.disabled = false; btn.innerHTML = '✔ 提交答复'; }
+      _unlockClarifyButton();
+      return;
     }
+  } finally {
+    // 业务路径成功（包含超时兑底）：释放锁，但保持按钮禁用（UI 已切换到 running）
+    _clarifyLock = false;
   }
 }
 
+/**
+ * 释放澄清提交锁并恢复按钮（仅在需要让用户重新提交时调用）
+ */
+function _unlockClarifyButton() {
+  _clarifyLock = false;
+  const btn = document.getElementById('htpClarifyBtn');
+  if (btn) { btn.disabled = false; btn.innerHTML = '✔ 提交答复'; }
+}
 // ═══════════════════════════════════════════════════════════
 // 产物查看（代码预览器）
 // ═══════════════════════════════════════════════════════════
