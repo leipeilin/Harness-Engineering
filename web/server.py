@@ -97,6 +97,8 @@ class TaskResponse(BaseModel):
     updated_at: str
     cost_used_usd: float
     budget_usd: float
+    requirement: str = ""  # 用户原始需求
+    clarification_answer: str | None = None  # 用户提交的澄清答复
     clarification_questions: list[str] | None = None  # CLARIFYING 状态时非空
 
 
@@ -156,6 +158,8 @@ def _task_to_resp(t) -> TaskResponse:
         updated_at=_fmt_dt(t.updated_at),
         cost_used_usd=float(t.cost_used_usd or 0),
         budget_usd=float(t.budget_usd or 0),
+        requirement=t.requirement or "",
+        clarification_answer=t.clarification_answer,
         clarification_questions=questions,
     )
 

@@ -49,6 +49,10 @@ export const useTaskStore = defineStore("task", () => {
   const loadingTask = ref(false);
   const lastError = ref<string | null>(null);
 
+  // 乐观插入的用户气泡（在 API 返回前立即在对话流出现）
+  // 仅作为过渡：refresh 后后端字段会接手
+  const optimisticUserMsgs = ref<{ id: string; text: string; ts: number; taskId: string | null }[]>([]);
+
   // SSE 订阅句柄
   let activeSub: SSESubscription | null = null;
 
@@ -60,23 +64,35 @@ export const useTaskStore = defineStore("task", () => {
 
     if (!currentTask.value) return out;
 
-    // 起手系统欢迎条
     const t = currentTask.value;
+
+    // 1) 首条：用户提交的原始需求（作为“用户气泡”）
+    const requirement = (t.requirement || "").trim();
+    if (requirement) {
+      out.push({
+        id: `req-${t.id}`,
+        role: "user",
+        ts: Date.parse(t.created_at) || Date.now(),
+        text: requirement,
+      });
+    }
+
+    // 2) 代理人起手说一句（系统气泡）
     out.push({
       id: `sys-init-${t.id}`,
       role: "system",
-      ts: Date.parse(t.created_at) || Date.now(),
-      text: t.title || "新任务已创建",
+      ts: (Date.parse(t.created_at) || Date.now()) + 1,
+      text: t.title ? `已创建任务「${t.title}」，9-Gate 流水线即将启动。` : "任务已创建，即将启动流水线。",
     });
 
-    // 把 events 折叠成消息流
+    // 3) 事件流折叠
+    let lastUserAnswerInjected = false;
     for (const ev of events.value) {
       const ts = Date.parse(ev.created_at) || Date.now();
-      // 忽略过细的纯调试 kind
       if (ev.kind === "ping") continue;
 
-      // gate.entered / gate.completed → 进度卡片
-      if (ev.kind === "gate.entered" && ev.gate) {
+      // gate 进入 / 退出（后端名称 gate_enter / gate_exit，同时兼容 gate.entered / gate.completed）
+      if ((ev.kind === "gate_enter" || ev.kind === "gate.entered") && ev.gate) {
         out.push({
           id: `gate-start-${ev.seq}`,
           role: "card",
@@ -85,7 +101,7 @@ export const useTaskStore = defineStore("task", () => {
         });
         continue;
       }
-      if (ev.kind === "gate.completed" && ev.gate) {
+      if ((ev.kind === "gate_exit" || ev.kind === "gate.completed") && ev.gate) {
         out.push({
           id: `gate-done-${ev.seq}`,
           role: "card",
@@ -95,7 +111,7 @@ export const useTaskStore = defineStore("task", () => {
         continue;
       }
 
-      // agent 输出 / log
+      // clarification_needed 事件：在此之后插入用户的 clarification_answer　
       const text = extractText(ev);
       if (text) {
         out.push({
@@ -106,10 +122,44 @@ export const useTaskStore = defineStore("task", () => {
           agent: ev.agent,
           gate: ev.gate,
         });
+      } else if (ev.kind === "agent_start" || ev.kind === "agent.started") {
+        out.push({
+          id: `ev-${ev.seq}`,
+          role: "agent",
+          ts,
+          text: `启动 ${ev.agent ?? "Agent"}${ev.gate ? "（" + ev.gate + "）" : ""}…`,
+          agent: ev.agent,
+          gate: ev.gate,
+        });
+      }
+
+      // 在 clarification_needed / clarification_received 后插入用户澄清答复气泡
+      if (
+        !lastUserAnswerInjected &&
+        (ev.kind === "clarification_received" || ev.kind === "clarification_resumed") &&
+        t.clarification_answer
+      ) {
+        out.push({
+          id: `clar-ans-${ev.seq}`,
+          role: "user",
+          ts: ts + 1,
+          text: t.clarification_answer,
+        });
+        lastUserAnswerInjected = true;
       }
     }
 
-    // 终态条件
+    // 3.5) 兑底：如果 events 里没有 clarification_received，但后端已记录用户答复，则还是要显示
+    if (!lastUserAnswerInjected && t.clarification_answer && t.status !== "CLARIFYING") {
+      out.push({
+        id: `clar-ans-${t.id}`,
+        role: "user",
+        ts: Date.parse(t.updated_at) || Date.now(),
+        text: t.clarification_answer,
+      });
+    }
+
+    // 4) 状态发生的卡片
     if (t.status === "CLARIFYING" && t.clarification_questions?.length) {
       out.push({
         id: `clarify-${t.id}-${t.updated_at}`,
@@ -142,7 +192,22 @@ export const useTaskStore = defineStore("task", () => {
         card: { type: "failed", message: `任务失败（${t.current_gate}）` },
       });
     }
-    return out;
+
+    // 5) 追加乐观插入的用户气泡（仅当后端还未展现该内容时）
+    for (const opt of optimisticUserMsgs.value) {
+      if (opt.taskId !== t.id) continue;
+      // 如果它已经被持久化版本覆盖（requirement / clarification_answer）则跳过
+      if (out.some((m) => m.role === "user" && "text" in m && m.text === opt.text)) continue;
+      out.push({
+        id: opt.id,
+        role: "user",
+        ts: opt.ts,
+        text: opt.text,
+      });
+    }
+
+    // 按时间排序（同时间戳保持插入顺序）
+    return out.sort((a, b) => a.ts - b.ts);
   });
 
   /** 派生的 Composer 输入态（驱动输入框语义） */
@@ -243,13 +308,21 @@ export const useTaskStore = defineStore("task", () => {
     if (submitting.value) return null;
     submitting.value = true;
     lastError.value = null;
+    // 乐观插入用户气泡
+    const optId = `opt-req-${Date.now()}`;
+    optimisticUserMsgs.value.push({ id: optId, text: requirement, ts: Date.now(), taskId: null });
     try {
       const r = await api.submitTask(requirement);
+      // 乐观气泡绑定到新任务
+      const opt = optimisticUserMsgs.value.find((o) => o.id === optId);
+      if (opt) opt.taskId = r.task_id;
       await refreshTaskList();
       await selectTask(r.task_id);
       return r.task_id;
     } catch (e: any) {
       lastError.value = e?.detail || e?.message || String(e);
+      // 提交失败时移除乐观气泡
+      optimisticUserMsgs.value = optimisticUserMsgs.value.filter((o) => o.id !== optId);
       return null;
     } finally {
       submitting.value = false;
@@ -262,13 +335,16 @@ export const useTaskStore = defineStore("task", () => {
     if (respondingClarify.value) return false;
     respondingClarify.value = true;
     lastError.value = null;
+    // 乐观插入
+    const optId = `opt-ans-${Date.now()}`;
+    optimisticUserMsgs.value.push({ id: optId, text: answer, ts: Date.now(), taskId: t.id });
     try {
       await api.clarify(t.id, answer);
-      // 立即刷新任务，使 status 不再 CLARIFYING（会变 RUNNING/REVIEWING）
       await refreshCurrentTask();
       return true;
     } catch (e: any) {
       lastError.value = e?.detail || e?.message || String(e);
+      optimisticUserMsgs.value = optimisticUserMsgs.value.filter((o) => o.id !== optId);
       return false;
     } finally {
       respondingClarify.value = false;
@@ -281,12 +357,15 @@ export const useTaskStore = defineStore("task", () => {
     if (respondingReview.value) return false;
     respondingReview.value = true;
     lastError.value = null;
+    const optId = `opt-fb-${Date.now()}`;
+    optimisticUserMsgs.value.push({ id: optId, text: feedback, ts: Date.now(), taskId: t.id });
     try {
       await api.submitSpecFeedback(t.id, feedback);
       await refreshCurrentTask();
       return true;
     } catch (e: any) {
       lastError.value = e?.detail || e?.message || String(e);
+      optimisticUserMsgs.value = optimisticUserMsgs.value.filter((o) => o.id !== optId);
       return false;
     } finally {
       respondingReview.value = false;
@@ -333,6 +412,7 @@ export const useTaskStore = defineStore("task", () => {
     currentRevision.value = null;
     revisionList.value = [];
     viewingRevisionVersion.value = null;
+    optimisticUserMsgs.value = [];
     lastError.value = null;
   }
 
@@ -356,17 +436,20 @@ export const useTaskStore = defineStore("task", () => {
             created_at: msg.created_at,
           },
         ];
-        // gate 切换需刷新任务的 current_gate
-        if (msg.kind.startsWith("gate.") || msg.kind === "task.updated") {
+        // 任何 gate / task / clarification 事件都需要同步 task 的 current_gate
+        if (
+          msg.kind.startsWith("gate") ||
+          msg.kind.startsWith("task") ||
+          msg.kind.startsWith("clarification") ||
+          msg.kind.startsWith("agent")
+        ) {
           scheduleRefresh();
         }
       } else if (msg.type === "status") {
-        // 状态切换 → 必须 refresh 拿全量字段（特别是 clarification_questions）
         scheduleRefresh();
       } else if (msg.type === "done" || msg.type === "error") {
         scheduleRefresh();
       }
-      // ping 忽略
     });
   }
 
@@ -417,13 +500,21 @@ export const useTaskStore = defineStore("task", () => {
 
 // ────────────── helpers ──────────────
 function extractText(ev: TaskEvent): string | null {
-  const p = ev.payload || {};
+  const p = (ev.payload || {}) as Record<string, unknown>;
   // 常见字段优先级
-  for (const k of ["message", "text", "summary", "msg", "content"]) {
-    const v = (p as any)[k];
+  for (const k of ["message", "text", "summary", "msg", "content", "detail", "reason"]) {
+    const v = p[k];
     if (typeof v === "string" && v.trim()) return v;
   }
   // log 类事件
-  if (ev.kind === "log" && typeof (p as any).line === "string") return (p as any).line;
+  if (ev.kind === "log" && typeof p.line === "string") return p.line;
+  // task_final 携带 status
+  if (ev.kind === "task_final" && typeof p.status === "string") {
+    return `任务结束：${p.status}`;
+  }
+  // task_init / task.created
+  if (ev.kind === "task_init" || ev.kind === "task.created") {
+    return null; // 已由 sys-init 卡片覆盖
+  }
   return null;
 }

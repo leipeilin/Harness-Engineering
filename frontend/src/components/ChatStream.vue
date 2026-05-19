@@ -21,7 +21,9 @@ watch(messages, async () => {
 
 function gateName(code?: string | null) {
   if (!code) return "";
-  return GATE_DEFS.find((g) => g.code === code)?.fullName || code;
+  // 兼容 "G0" 与 "G0_Intake"
+  const short = code.split("_")[0];
+  return GATE_DEFS.find((g) => g.code === short)?.fullName || code;
 }
 
 function fmtTime(ts: number) {

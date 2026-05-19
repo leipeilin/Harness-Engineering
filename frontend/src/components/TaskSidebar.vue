@@ -78,7 +78,7 @@ const sorted = computed(() => tasks.value);
       >
         <div class="flex items-center gap-1.5 mb-1">
           <span :class="['chip', statusBadge(t).cls]">{{ statusBadge(t).text }}</span>
-          <span class="chip bg-[var(--surface-2)] text-[var(--text-2)]">{{ t.current_gate }}</span>
+          <span class="chip bg-[var(--surface-2)] text-[var(--text-2)]">{{ (t.current_gate || "").split("_")[0] || "G0" }}</span>
           <span class="ml-auto text-[10px] text-[var(--text-3)]">{{ shortTime(t.updated_at) }}</span>
         </div>
         <div

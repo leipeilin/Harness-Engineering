@@ -19,6 +19,8 @@ export interface Task {
   updated_at: string;
   cost_used_usd: number;
   budget_usd: number;
+  requirement?: string;
+  clarification_answer?: string | null;
   clarification_questions?: string[] | null;
 }
 
@@ -104,7 +106,11 @@ export const GATE_DEFS: readonly GateDef[] = [
 
 export function gateIndex(gateCode: string | null | undefined): number {
   if (!gateCode) return -1;
-  const i = GATE_DEFS.findIndex((g) => g.code === gateCode);
+  // 兼容两种命名风格：
+  //   - 短码：G0 / G1 / ... / G8（前端展示风格）
+  //   - 长码：G0_Intake / G1_Plan / ...（后端 orchestrator 内部）
+  const code = gateCode.split("_")[0];
+  const i = GATE_DEFS.findIndex((g) => g.code === code);
   return i;
 }
 
