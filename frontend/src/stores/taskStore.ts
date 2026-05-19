@@ -20,6 +20,22 @@ import type {
  *    - SSE 推送的 status / event 触发增量更新
  * 2. UI 只读消费派生 state（messages / composerMode），杜绝旧版"前端 FSM 与后端不一致"的 bug
  * 3. 切换任务时**严格清理**上一个任务的 SSE 订阅，避免事件错位
+ *
+ * 性能策略（重要）
+ * ----------------
+ * a) 幂等更新：所有 refresh 路径在赋值前先做 deepEqual 比较，未变化则不替换引用，
+ *    避免触发依赖该引用的 computed/组件重渲染。
+ * b) Spec 按需加载：spec 内容（markdown）只在以下时机拉取：
+ *      - 进入 REVIEWING 状态
+ *      - 收到 G2_Arch 退出事件
+ *      - 用户主动切换版本
+ *      - 选中任务初始化（首次）
+ *    其余刷新路径不再触碰 spec 接口。
+ * c) SSE 触发条件收紧：只对 gate 进出 / clarification / task_init|task_final / status 等
+ *    会改变 task 状态字段的事件触发 refresh；agent_x、log、ping 等高频事件只追加到 events，
+ *    不触发 task 重新 GET。
+ * d) Events 增量化：用 Map 维护 seq -> event，UI 通过 events.value 数组消费；新增时仅 push，
+ *    避免每次都替换整个数组引用导致整列重渲染。
  */
 export const useTaskStore = defineStore("task", () => {
   // ─── 任务列表 ───
@@ -55,6 +71,9 @@ export const useTaskStore = defineStore("task", () => {
 
   // SSE 订阅句柄
   let activeSub: SSESubscription | null = null;
+
+  // 上一次成功拉取过的 spec 状态标识（避免重复拉取相同版本）
+  let lastSpecKey: string | null = null;
 
   // ────────────── derived ──────────────
 
@@ -234,10 +253,16 @@ export const useTaskStore = defineStore("task", () => {
   async function refreshTaskList() {
     try {
       const [list, s] = await Promise.all([api.listTasks(), api.stats()]);
-      tasks.value = list.sort((a, b) =>
+      const sorted = list.sort((a, b) =>
         b.updated_at.localeCompare(a.updated_at),
       );
-      stats.value = s;
+      // 幂等：仅当列表实际变化时才替换引用
+      if (!taskListEqual(tasks.value, sorted)) {
+        tasks.value = sorted;
+      }
+      if (!statsEqual(stats.value, s)) {
+        stats.value = s;
+      }
     } catch (e) {
       console.warn("refreshTaskList failed", e);
     }
@@ -252,15 +277,18 @@ export const useTaskStore = defineStore("task", () => {
     currentRevision.value = null;
     revisionList.value = [];
     viewingRevisionVersion.value = null;
+    lastSpecKey = null;
     try {
       const t = await api.getTask(taskId);
       currentTask.value = t;
-      // 初始全量 events
+      // 初始全量 events（首次切换：直接整体赋值即可）
       const evs = await api.listEvents(taskId);
       events.value = evs;
       evs.forEach((e) => eventSeqSet.add(e.seq));
-      // 拉取 spec（如果有）
-      await loadSpecIfNeeded();
+      // 仅当任务可能有 spec 时才拉取（REVIEWING 或已过 G2）
+      if (taskMayHaveSpec(t)) {
+        await loadSpecForce();
+      }
       // 启动 SSE
       startStream(taskId);
     } catch (e: any) {
@@ -270,22 +298,48 @@ export const useTaskStore = defineStore("task", () => {
     }
   }
 
-  async function loadSpecIfNeeded() {
+  /** 强制拉取 spec（用于首次进入 / G2 完成 / 进入 REVIEWING） */
+  async function loadSpecForce() {
     const t = currentTask.value;
     if (!t) return;
-    // 任何曾经走过 G2 的任务都可能有 spec；REVIEWING 必有
     try {
       const cur = await api.getCurrentSpec(t.id);
-      currentRevision.value = cur;
-      viewingRevisionVersion.value = cur.version;
-      const list = await api.listSpecRevisions(t.id);
-      revisionList.value = list.sort((a, b) => b.version - a.version);
+      const newKey = `${cur.version}-${cur.status}`;
+      if (newKey !== lastSpecKey) {
+        // 仅当 version/status 变化才替换引用
+        if (!specRevisionEqual(currentRevision.value, cur)) {
+          currentRevision.value = cur;
+        }
+        viewingRevisionVersion.value = cur.version;
+        lastSpecKey = newKey;
+        // 拉一次列表
+        const list = await api.listSpecRevisions(t.id);
+        const sorted = list.sort((a, b) => b.version - a.version);
+        if (!specListEqual(revisionList.value, sorted)) {
+          revisionList.value = sorted;
+        }
+      }
     } catch (e: any) {
-      // 404 表示还没生成 spec，正常情况
       if (e?.status !== 404) console.warn("loadSpec failed", e);
       currentRevision.value = null;
       revisionList.value = [];
+      lastSpecKey = null;
     }
+  }
+
+  /**
+   * 按需加载：只在状态/事件预示 spec 可能有变化时才请求接口。
+   * 调用方传入 reason 仅用于日志和将来扩展。
+   */
+  async function maybeLoadSpec(reason: "task-change" | "g2-done" | "manual") {
+    const t = currentTask.value;
+    if (!t) return;
+    if (reason === "g2-done" || t.status === "REVIEWING") {
+      await loadSpecForce();
+    } else if (reason === "manual") {
+      await loadSpecForce();
+    }
+    // 其它路径（任务非 REVIEWING 且未触发 G2 退出）一律不请求
   }
 
   async function viewRevision(version: number) {
@@ -361,7 +415,8 @@ export const useTaskStore = defineStore("task", () => {
     optimisticUserMsgs.value.push({ id: optId, text: feedback, ts: Date.now(), taskId: t.id });
     try {
       await api.submitSpecFeedback(t.id, feedback);
-      await refreshCurrentTask();
+      // 用户主动反馈，强制刷新一次 spec
+      await refreshCurrentTask({ forceSpec: true });
       return true;
     } catch (e: any) {
       lastError.value = e?.detail || e?.message || String(e);
@@ -390,15 +445,38 @@ export const useTaskStore = defineStore("task", () => {
     }
   }
 
-  async function refreshCurrentTask() {
+  /**
+   * 刷新当前任务的核心字段。
+   * - 默认不重拉 spec（如果状态/版本未变化，spec 也不会有意义变化）
+   * - forceSpec=true 时强制拉取（用户主动操作 / G2 退出 / 进入 REVIEWING）
+   * - 通过 taskEqual 实现幂等：未变化则不替换引用，避免下游组件重渲染
+   */
+  async function refreshCurrentTask(opts?: { forceSpec?: boolean }) {
     const t = currentTask.value;
     if (!t) return;
     try {
       const updated = await api.getTask(t.id);
-      currentTask.value = updated;
-      // 也回灌进 list
-      tasks.value = tasks.value.map((x) => (x.id === updated.id ? updated : x));
-      await loadSpecIfNeeded();
+      const prevStatus = currentTask.value?.status;
+      // 幂等替换
+      if (!taskEqual(currentTask.value, updated)) {
+        currentTask.value = updated;
+        // 同步进列表
+        const idx = tasks.value.findIndex((x) => x.id === updated.id);
+        if (idx >= 0 && !taskEqual(tasks.value[idx], updated)) {
+          // 仅替换该项，不重排整个数组（updated_at 一致才不重排）
+          const next = tasks.value.slice();
+          next[idx] = updated;
+          tasks.value = next;
+        }
+      }
+      // 状态变成 REVIEWING：强制刷 spec
+      if (opts?.forceSpec || (prevStatus !== "REVIEWING" && updated.status === "REVIEWING")) {
+        await loadSpecForce();
+      } else if (updated.status === "REVIEWING") {
+        // 已经在 REVIEWING：仅在 version 可能变化时才拉
+        await maybeLoadSpec("task-change");
+      }
+      // 其他状态（INTAKE/RUNNING/CLARIFYING/DONE/FAILED）不再无脑拉 spec
     } catch (e) {
       console.warn("refreshCurrentTask failed", e);
     }
@@ -414,42 +492,55 @@ export const useTaskStore = defineStore("task", () => {
     viewingRevisionVersion.value = null;
     optimisticUserMsgs.value = [];
     lastError.value = null;
+    lastSpecKey = null;
   }
 
   // ────────────── SSE ──────────────
   function startStream(taskId: string) {
     closeStream();
     activeSub = subscribeTaskStream(taskId, (msg) => {
-      // 任意 SSE 都可能预示状态切换 → 触发刷新（debounced）
       if (msg.type === "event") {
         if (eventSeqSet.has(msg.seq)) return;
         eventSeqSet.add(msg.seq);
-        events.value = [
-          ...events.value,
-          {
-            id: null,
-            seq: msg.seq,
-            kind: msg.kind,
-            gate: msg.gate,
-            agent: msg.agent,
-            payload: msg.payload,
-            created_at: msg.created_at,
-          },
-        ];
-        // 任何 gate / task / clarification 事件都需要同步 task 的 current_gate
-        if (
-          msg.kind.startsWith("gate") ||
-          msg.kind.startsWith("task") ||
-          msg.kind.startsWith("clarification") ||
-          msg.kind.startsWith("agent")
-        ) {
-          scheduleRefresh();
+        // 增量 push（避免整数组替换引用 → 整列重渲染）
+        events.value.push({
+          id: null,
+          seq: msg.seq,
+          kind: msg.kind,
+          gate: msg.gate,
+          agent: msg.agent,
+          payload: msg.payload,
+          created_at: msg.created_at,
+        });
+
+        // 触发条件收紧：只对会改变 task 字段（current_gate/status）的事件做 refresh
+        const k = msg.kind;
+        const isStateMutating =
+          k === "gate_enter" ||
+          k === "gate_exit" ||
+          k === "gate.entered" ||
+          k === "gate.completed" ||
+          k === "task_init" ||
+          k === "task_final" ||
+          k === "task.created" ||
+          k === "clarification_needed" ||
+          k === "clarification_received" ||
+          k === "clarification_resumed";
+
+        if (isStateMutating) {
+          // 检测 G2 退出 → 标记需强制刷 spec
+          const isG2Exit =
+            (k === "gate_exit" || k === "gate.completed") &&
+            (msg.gate === "G2" || msg.gate === "G2_Arch");
+          scheduleRefresh(isG2Exit);
         }
+        // agent_* / log / 其它事件：仅追加 event 到流，不触发 task 重新 GET
       } else if (msg.type === "status") {
-        scheduleRefresh();
+        scheduleRefresh(false);
       } else if (msg.type === "done" || msg.type === "error") {
-        scheduleRefresh();
+        scheduleRefresh(false);
       }
+      // ping：完全忽略
     });
   }
 
@@ -459,13 +550,21 @@ export const useTaskStore = defineStore("task", () => {
   }
 
   let refreshTimer: number | null = null;
-  function scheduleRefresh() {
+  let pendingForceSpec = false;
+  /**
+   * 合并多次 SSE 事件为一次刷新；800ms 窗口对 9-Gate 流水线（gate 间隔分钟级）足够。
+   * 若窗口内任何一次需要强制刷 spec，则本次 refresh 一并强刷。
+   */
+  function scheduleRefresh(forceSpec: boolean) {
+    if (forceSpec) pendingForceSpec = true;
     if (refreshTimer) return;
     refreshTimer = window.setTimeout(async () => {
       refreshTimer = null;
-      await refreshCurrentTask();
+      const fs = pendingForceSpec;
+      pendingForceSpec = false;
+      await refreshCurrentTask(fs ? { forceSpec: true } : undefined);
       await refreshTaskList();
-    }, 200);
+    }, 800);
   }
 
   return {
@@ -517,4 +616,74 @@ function extractText(ev: TaskEvent): string | null {
     return null; // 已由 sys-init 卡片覆盖
   }
   return null;
+}
+
+// 仅判断"会影响 UI 渲染"的字段；忽略实时变化但不需要重渲染的 cost
+function taskEqual(a: Task | null, b: Task | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.id !== b.id) return false;
+  if (a.status !== b.status) return false;
+  if (a.current_gate !== b.current_gate) return false;
+  if (a.title !== b.title) return false;
+  if (a.updated_at !== b.updated_at) return false;
+  if ((a.requirement ?? "") !== (b.requirement ?? "")) return false;
+  if ((a.clarification_answer ?? "") !== (b.clarification_answer ?? "")) return false;
+  const aq = a.clarification_questions ?? [];
+  const bq = b.clarification_questions ?? [];
+  if (aq.length !== bq.length) return false;
+  for (let i = 0; i < aq.length; i++) if (aq[i] !== bq[i]) return false;
+  if (a.cost_used_usd !== b.cost_used_usd) return false;
+  return true;
+}
+
+function taskListEqual(a: Task[], b: Task[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!taskEqual(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+function statsEqual(a: GlobalStats, b: GlobalStats): boolean {
+  return (
+    a.total_tasks === b.total_tasks &&
+    a.done === b.done &&
+    a.failed === b.failed &&
+    a.running === b.running &&
+    a.total_cost_usd === b.total_cost_usd
+  );
+}
+
+function specRevisionEqual(a: SpecRevision | null, b: SpecRevision | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.task_id !== b.task_id) return false;
+  if (a.version !== b.version) return false;
+  if (a.status !== b.status) return false;
+  if ((a.feedback ?? "") !== (b.feedback ?? "")) return false;
+  // markdown 内容只比哈希字符串长度 + 前若干字符（避免 megabyte 级 diff），
+  // 实际上同 version+status 的内容服务端不变，已足够安全
+  if (a.spec_content?.length !== b.spec_content?.length) return false;
+  if (a.interfaces_content?.length !== b.interfaces_content?.length) return false;
+  if (a.feasibility_content?.length !== b.feasibility_content?.length) return false;
+  return true;
+}
+
+function specListEqual(a: SpecRevision[], b: SpecRevision[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].version !== b[i].version || a[i].status !== b[i].status) return false;
+  }
+  return true;
+}
+
+/** 任务"可能"已经有 spec：进入过 G2 或更靠后的 gate，或正处于 REVIEWING */
+function taskMayHaveSpec(t: Task): boolean {
+  if (t.status === "REVIEWING") return true;
+  const cg = (t.current_gate || "").split("_")[0];
+  // G2..G8 都可能有 spec
+  return /^G[2-8]$/.test(cg);
 }

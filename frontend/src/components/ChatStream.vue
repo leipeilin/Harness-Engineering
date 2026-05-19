@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useTaskStore } from "@/stores/taskStore";
 import { GATE_DEFS } from "@/types";
@@ -11,13 +11,66 @@ const { messages, currentTask, loadingTask } = storeToRefs(store);
 
 const scrollEl = ref<HTMLDivElement | null>(null);
 
-watch(messages, async () => {
+// ───── 阅读保护：只有当用户已经停留在底部时，新消息到来才自动滚动 ─────
+// 与一般聊天软件一致：用户在阅读上方历史时不打断；如需查看新消息可点击底部提示按钮
+const BOTTOM_THRESHOLD = 80; // 距底 80px 内仍视为"在底部"
+const stickToBottom = ref(true);
+const unreadCount = ref(0);
+
+function isAtBottom(): boolean {
+  const el = scrollEl.value;
+  if (!el) return true;
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD;
+}
+
+function scrollToBottom(behavior: ScrollBehavior = "auto") {
+  const el = scrollEl.value;
+  if (!el) return;
+  el.scrollTo({ top: el.scrollHeight, behavior });
+  stickToBottom.value = true;
+  unreadCount.value = 0;
+}
+
+function onScroll() {
+  // 用户主动滚动 → 更新粘底状态
+  const at = isAtBottom();
+  stickToBottom.value = at;
+  if (at) unreadCount.value = 0;
+}
+
+// 切换任务时强制重置粘底
+watch(currentTask, async () => {
+  unreadCount.value = 0;
+  stickToBottom.value = true;
   await nextTick();
-  // 自动滚到底部
-  if (scrollEl.value) {
-    scrollEl.value.scrollTop = scrollEl.value.scrollHeight;
-  }
-}, { deep: true });
+  scrollToBottom("auto");
+});
+
+let prevLen = 0;
+watch(
+  () => messages.value.length,
+  async (len) => {
+    const delta = len - prevLen;
+    prevLen = len;
+    await nextTick();
+    if (stickToBottom.value) {
+      scrollToBottom("auto");
+    } else if (delta > 0) {
+      // 用户在往上翻阅 → 累计未读计数，不打断滚动位置
+      unreadCount.value += delta;
+    }
+  },
+);
+
+onMounted(() => {
+  prevLen = messages.value.length;
+  // 初次挂载滚到底部
+  nextTick(() => scrollToBottom("auto"));
+  scrollEl.value?.addEventListener("scroll", onScroll, { passive: true });
+});
+onUnmounted(() => {
+  scrollEl.value?.removeEventListener("scroll", onScroll);
+});
 
 function gateName(code?: string | null) {
   if (!code) return "";
@@ -35,8 +88,9 @@ const isEmpty = computed(() => !currentTask.value && messages.value.length === 0
 </script>
 
 <template>
+  <div class="flex-1 relative min-h-0">
   <div
-    class="flex-1 overflow-y-auto px-4 md:px-8 py-6"
+    class="h-full overflow-y-auto px-4 md:px-8 py-6"
     ref="scrollEl"
     data-testid="chat-stream"
   >
@@ -169,4 +223,17 @@ const isEmpty = computed(() => !currentTask.value && messages.value.length === 0
       </template>
     </div>
   </div>
+
+  <!-- 新消息提示按钮：仅当用户已离开底部 + 有未读时显示 -->
+  <button
+    v-if="!stickToBottom && unreadCount > 0"
+    type="button"
+    class="absolute left-1/2 -translate-x-1/2 bottom-3 flex items-center gap-2 px-3 py-1.5 rounded-full bg-brand-600 text-white text-xs shadow-lg hover:bg-brand-500 transition-colors"
+    data-testid="chat-new-msg-btn"
+    @click="scrollToBottom('smooth')"
+  >
+    <span>↓ {{ unreadCount }} 条新消息</span>
+  </button>
+  </div>
 </template>
+
