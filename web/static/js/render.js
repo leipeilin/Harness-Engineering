@@ -134,6 +134,30 @@ function renderTaskDetail(task, events, artifacts, llmCalls) {
     return;
   }
 
+  // REVIEWING 状态：展示 spec 审阅卡片
+  if (task.status === 'REVIEWING') {
+    const html = `
+      <div class="task-header">
+        <div class="task-title-block">
+          <div class="task-title">${escHtml(task.title || '规格文档审阅')}</div>
+          <div class="task-meta-row">
+            ${statusBadge(task.status)}
+            <span class="task-id-display">${escHtml(task.id)}</span>
+          </div>
+        </div>
+      </div>
+      ${renderGatePipeline(task.current_gate, task.status, artifacts)}
+      <div id="specReviewContainer">
+        <div class="loading-block"><div class="spinner"></div><div>加载规格文档...</div></div>
+      </div>
+    `;
+    document.getElementById('taskDetail').innerHTML = html;
+    _taskData = { task, events, artifacts, llmCalls };
+    // 异步加载 spec 审阅内容
+    _loadSpecReviewContent(task.id);
+    return;
+  }
+
   const html = `
     <div class="task-header">
       <div class="task-title-block">
@@ -213,6 +237,104 @@ function _shortNum(n) {
   if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
   if (n >= 1000)    return (n / 1000).toFixed(1) + 'K';
   return String(n);
+}
+
+// ═══════════════════════════════════════════════════════════
+// Spec 审阅卡片
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * 异步加载 spec 审阅内容（当前版本 + 历史版本列表）
+ */
+async function _loadSpecReviewContent(taskId) {
+  const container = document.getElementById('specReviewContainer');
+  if (!container) return;
+  try {
+    const [current, revisions] = await Promise.all([
+      apiFetch(`/api/tasks/${taskId}/spec/current`),
+      apiFetch(`/api/tasks/${taskId}/spec/revisions`),
+    ]);
+    container.innerHTML = renderSpecReviewCard(taskId, current, revisions);
+  } catch (e) {
+    container.innerHTML = `
+      <div class="card" style="text-align:center;padding:28px">
+        <div style="font-size:28px;margin-bottom:8px">⚠️</div>
+        <div style="color:var(--red)">加载规格文档失败: ${escHtml(e.message)}</div>
+        <button class="btn btn-ghost" style="margin-top:12px" onclick="_loadSpecReviewContent('${escHtml(taskId)}')">重试</button>
+      </div>`;
+  }
+}
+
+/**
+ * 渲染 spec 审阅卡片（含文档内容、反馈输入、历史版本）
+ */
+function renderSpecReviewCard(taskId, current, revisions) {
+  const versionList = revisions.map(r => {
+    const statusLabel = { pending_review: '待审阅', revision_requested: '已反馈', approved: '已通过' }[r.status] || r.status;
+    const statusCls = { pending_review: 'reviewing', revision_requested: 'clarifying', approved: 'done' }[r.status] || 'stale';
+    const isActive = r.version === current.version;
+    return `
+      <div class="spec-version-item ${isActive ? 'active' : ''}" onclick="_viewSpecVersion('${escHtml(taskId)}', ${r.version})">
+        <span class="spec-version-num">v${r.version}</span>
+        <span class="badge badge-${statusCls}" style="font-size:10px">${statusLabel}</span>
+        <span class="spec-version-time">${formatDate(r.created_at)}</span>
+        ${r.feedback ? '<span class="spec-version-feedback" title="有反馈">💬</span>' : ''}
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="spec-review-card">
+      <div class="spec-review-header">
+        <div class="spec-review-icon">📋</div>
+        <div>
+          <div class="spec-review-title">规格文档审阅</div>
+          <div class="spec-review-desc">Architect 已生成规格文档（第 ${current.version} 版），请审阅后确认通过或提出修改意见</div>
+        </div>
+      </div>
+
+      <!-- 版本历史 -->
+      ${revisions.length > 1 ? `
+      <div class="spec-versions-panel">
+        <div class="spec-versions-title">📚 版本历史 (${revisions.length} 个版本)</div>
+        <div class="spec-versions-list">${versionList}</div>
+      </div>` : ''}
+
+      <!-- Spec 内容展示 -->
+      <div class="spec-content-panel">
+        <div class="spec-content-tabs">
+          <button class="spec-tab active" onclick="_switchSpecTab(this, 'spec')">📝 spec.md</button>
+          <button class="spec-tab" onclick="_switchSpecTab(this, 'interfaces')">⚙️ interfaces.yaml</button>
+          <button class="spec-tab" onclick="_switchSpecTab(this, 'feasibility')">✅ feasibility.md</button>
+        </div>
+        <div class="spec-content-body" id="specContentBody">
+          <div class="md-preview">${_renderMarkdown(current.spec_content || '（空）')}</div>
+        </div>
+      </div>
+
+      <!-- 操作区 -->
+      <div class="spec-review-actions-wrap">
+        <div class="spec-feedback-section">
+          <textarea
+            id="specFeedbackInput"
+            class="spec-feedback-textarea"
+            placeholder="如有修改意见，请在此输入（例如：需要增加分页接口、字段命名不合理等）..."
+            rows="4"
+          ></textarea>
+        </div>
+        <div class="spec-review-actions">
+          <span class="spec-review-hint">确认通过后流水线将继续推进到代码生成阶段</span>
+          <div class="spec-review-btns">
+            <button class="btn btn-ghost" onclick="submitSpecFeedback('${escHtml(taskId)}')" id="specFeedbackBtn">
+              💬 提交修改意见
+            </button>
+            <button class="btn btn-primary" onclick="approveSpec('${escHtml(taskId)}')" id="specApproveBtn">
+              ✅ 确认通过
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 // ═══════════════════════════════════════════════════════════

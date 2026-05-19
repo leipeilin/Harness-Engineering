@@ -365,6 +365,8 @@ header::after {
 .badge-running    { background: var(--blue-dim);   color: var(--blue);   border: 1px solid rgba(59,130,246,0.2); }
 .badge-running::before { animation: pulse 1.2s ease-in-out infinite; }
 .badge-clarifying { background: var(--yellow-dim); color: var(--yellow); border: 1px solid rgba(245,158,11,0.2); }
+.badge-reviewing  { background: rgba(168,85,247,0.1); color: #a855f7; border: 1px solid rgba(168,85,247,0.2); }
+.badge-reviewing::before { animation: pulse 1.2s ease-in-out infinite; }
 .badge-stale      { background: var(--bg3);        color: var(--text3);  border: 1px solid var(--border2); }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
 
@@ -1689,4 +1691,179 @@ tbody tr:hover td { background: var(--bg3); }
   .tasks-main .sidebar.open { transform: translateX(0); box-shadow: 4px 0 32px rgba(0,0,0,0.6); }
   .home-task-panel { padding: 0 16px 32px; }
   .htp-gate-track { gap: 0; }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Spec Review Card（规格文档审阅卡片）
+   ═══════════════════════════════════════════════════════════ */
+.spec-review-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 24px;
+  margin-top: 16px;
+}
+.spec-review-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.spec-review-icon {
+  font-size: 28px;
+  flex-shrink: 0;
+}
+.spec-review-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.spec-review-desc {
+  font-size: 13px;
+  color: var(--text3);
+  line-height: 1.5;
+}
+
+/* 版本历史面板 */
+.spec-versions-panel {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 12px 14px;
+  margin-bottom: 16px;
+}
+.spec-versions-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text2);
+  margin-bottom: 8px;
+}
+.spec-versions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.spec-version-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: background 0.15s;
+  font-size: 12px;
+}
+.spec-version-item:hover {
+  background: var(--bg2);
+}
+.spec-version-item.active {
+  background: rgba(168,85,247,0.1);
+  border: 1px solid rgba(168,85,247,0.2);
+}
+.spec-version-num {
+  font-weight: 700;
+  color: var(--purple);
+  font-family: var(--mono);
+  min-width: 24px;
+}
+.spec-version-time {
+  color: var(--text4);
+  margin-left: auto;
+  font-size: 11px;
+}
+.spec-version-feedback {
+  font-size: 14px;
+}
+
+/* Spec 内容展示 */
+.spec-content-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+.spec-content-tabs {
+  display: flex;
+  background: var(--bg3);
+  border-bottom: 1px solid var(--border);
+  padding: 0 4px;
+}
+.spec-tab {
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text3);
+  background: none;
+  border: none;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: all 0.15s;
+}
+.spec-tab:hover {
+  color: var(--text);
+}
+.spec-tab.active {
+  color: var(--purple);
+  border-bottom-color: var(--purple);
+}
+.spec-content-body {
+  max-height: 500px;
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--bg1);
+}
+.spec-content-body .md-preview {
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* 操作区 */
+.spec-review-actions-wrap {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.spec-feedback-section {
+  margin-bottom: 12px;
+}
+.spec-feedback-textarea {
+  width: 100%;
+  min-height: 80px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg1);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  resize: vertical;
+  transition: border-color 0.2s;
+}
+.spec-feedback-textarea:focus {
+  outline: none;
+  border-color: var(--purple);
+  box-shadow: 0 0 0 3px rgba(168,85,247,0.1);
+}
+.spec-feedback-textarea::placeholder {
+  color: var(--text4);
+}
+.spec-review-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.spec-review-hint {
+  font-size: 11px;
+  color: var(--text4);
+  flex: 1;
+}
+.spec-review-btns {
+  display: flex;
+  gap: 8px;
+}
+
+/* 首页 reviewing 面板 */
+.htp-reviewing {
+  padding: 24px 0;
 }

@@ -154,10 +154,10 @@ function _showHomePanel(state) {
   // 显示任务面板
   document.getElementById('homeTaskPanel').classList.remove('hidden');
   // 切换子状态
-  ['htpRunning','htpClarifying','htpDone','htpFailed'].forEach(id => {
+  ['htpRunning','htpClarifying','htpReviewing','htpDone','htpFailed'].forEach(id => {
     document.getElementById(id).classList.add('hidden');
   });
-  const map = { running:'htpRunning', clarifying:'htpClarifying', done:'htpDone', failed:'htpFailed' };
+  const map = { running:'htpRunning', clarifying:'htpClarifying', reviewing:'htpReviewing', done:'htpDone', failed:'htpFailed' };
   if (map[state]) document.getElementById(map[state]).classList.remove('hidden');
 }
 
@@ -243,6 +243,14 @@ function _startHomeSSE(taskId) {
         try {
           const task = await apiFetch(`/api/tasks/${taskId}`);
           _showHomeClarifying(task);
+        } catch {}
+        refreshTasks();
+      } else if (msg.status === 'REVIEWING') {
+        // Architect 生成 spec 完成，进入审阅状态
+        source.close(); _homeSseSource = null;
+        try {
+          const task = await apiFetch(`/api/tasks/${taskId}`);
+          _showHomeReviewing(task);
         } catch {}
         refreshTasks();
       } else {
@@ -576,5 +584,150 @@ async function submitClarification(taskId) {
       // 业务错误：重新加载详情以恢复正确的 UI 状态
       await loadTaskDetail(taskId);
     }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+// Spec 审阅交互
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * 提交 spec 修改意见
+ */
+async function submitSpecFeedback(taskId) {
+  const input = document.getElementById('specFeedbackInput');
+  if (!input) return;
+  const feedback = input.value.trim();
+  if (!feedback) { toast('请输入修改意见', 'error'); return; }
+
+  const btn = document.getElementById('specFeedbackBtn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 提交中...'; }
+  const approveBtn = document.getElementById('specApproveBtn');
+  if (approveBtn) approveBtn.disabled = true;
+
+  try {
+    await apiFetch(`/api/tasks/${taskId}/spec/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ feedback }),
+    });
+    toast('✅ 修改意见已提交，Architect 正在修订规格文档', 'success');
+    // 启动 SSE 监听后续状态变化
+    startSSE(taskId);
+    // 切换到 running 状态显示
+    await loadTaskDetail(taskId);
+  } catch (e) {
+    toast('提交失败: ' + e.message, 'error');
+    if (btn) { btn.disabled = false; btn.innerHTML = '💬 提交修改意见'; }
+    if (approveBtn) approveBtn.disabled = false;
+  }
+}
+
+/**
+ * 确认 spec 通过审阅
+ */
+async function approveSpec(taskId) {
+  const btn = document.getElementById('specApproveBtn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner" style="width:13px;height:13px;border-width:2px"></span> 确认中...'; }
+  const feedbackBtn = document.getElementById('specFeedbackBtn');
+  if (feedbackBtn) feedbackBtn.disabled = true;
+
+  try {
+    await apiFetch(`/api/tasks/${taskId}/spec/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    toast('✅ 规格文档已通过审阅，流水线继续推进', 'success');
+    // 启动 SSE 监听后续状态变化
+    startSSE(taskId);
+    await loadTaskDetail(taskId);
+  } catch (e) {
+    toast('确认失败: ' + e.message, 'error');
+    if (btn) { btn.disabled = false; btn.innerHTML = '✅ 确认通过'; }
+    if (feedbackBtn) feedbackBtn.disabled = false;
+  }
+}
+
+/**
+ * 切换 spec 内容 Tab（spec.md / interfaces.yaml / feasibility.md）
+ */
+function _switchSpecTab(el, tab) {
+  // 更新 tab 按钮状态
+  el.parentElement.querySelectorAll('.spec-tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+
+  const body = document.getElementById('specContentBody');
+  if (!body || !_taskData) return;
+
+  // 从当前加载的 spec revision 数据中获取内容
+  const container = document.getElementById('specReviewContainer');
+  if (!container) return;
+
+  // 重新从 API 获取当前版本内容
+  const taskId = _taskData.task.id;
+  apiFetch(`/api/tasks/${taskId}/spec/current`).then(current => {
+    if (tab === 'spec') {
+      body.innerHTML = `<div class="md-preview">${_renderMarkdown(current.spec_content || '（空）')}</div>`;
+    } else if (tab === 'interfaces') {
+      const lines = (current.interfaces_content || '（空）').split('\n');
+      body.innerHTML = `<pre class="wrap">${lines.map((l, i) =>
+        `<div class="code-line"><span class="code-line-num">${i+1}</span><span class="code-line-content">${escHtml(l)}</span></div>`
+      ).join('')}</pre>`;
+    } else if (tab === 'feasibility') {
+      body.innerHTML = `<div class="md-preview">${_renderMarkdown(current.feasibility_content || '（空）')}</div>`;
+    }
+  }).catch(() => {
+    body.innerHTML = '<div style="padding:16px;color:var(--red)">加载失败</div>';
+  });
+}
+
+/**
+ * 查看指定版本的 spec
+ */
+async function _viewSpecVersion(taskId, version) {
+  const body = document.getElementById('specContentBody');
+  if (!body) return;
+  body.innerHTML = '<div class="loading-block"><div class="spinner"></div><div>加载中...</div></div>';
+
+  try {
+    const rev = await apiFetch(`/api/tasks/${taskId}/spec/revisions/${version}`);
+    body.innerHTML = `
+      <div style="padding:8px 12px;background:var(--bg3);border-bottom:1px solid var(--border);font-size:12px;color:var(--text3)">
+        📌 版本 v${rev.version} · ${formatDate(rev.created_at)}
+        ${rev.feedback ? `<br>💬 反馈: <em>${escHtml(rev.feedback.substring(0, 100))}${rev.feedback.length > 100 ? '...' : ''}</em>` : ''}
+      </div>
+      <div class="md-preview">${_renderMarkdown(rev.spec_content || '（空）')}</div>
+    `;
+    // 更新版本列表高亮
+    document.querySelectorAll('.spec-version-item').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.spec-version-item').forEach((el, i) => {
+      if (i === version - 1) el.classList.add('active');
+    });
+  } catch (e) {
+    body.innerHTML = `<div style="padding:16px;color:var(--red)">加载版本 v${version} 失败: ${escHtml(e.message)}</div>`;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+// 首页 Spec 审阅面板
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * 首页显示 REVIEWING 状态面板
+ */
+async function _showHomeReviewing(task) {
+  _showHomePanel('reviewing');
+  // 加载 spec 内容
+  const container = document.getElementById('htpReviewContent');
+  if (!container) return;
+  container.innerHTML = '<div class="loading-block"><div class="spinner"></div><div>加载规格文档...</div></div>';
+  try {
+    const [current, revisions] = await Promise.all([
+      apiFetch(`/api/tasks/${task.id}/spec/current`),
+      apiFetch(`/api/tasks/${task.id}/spec/revisions`),
+    ]);
+    container.innerHTML = renderSpecReviewCard(task.id, current, revisions);
+  } catch (e) {
+    container.innerHTML = `<div style="padding:16px;color:var(--red)">加载失败: ${escHtml(e.message)}</div>`;
   }
 }

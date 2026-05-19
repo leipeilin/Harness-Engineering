@@ -25,6 +25,7 @@ const GATE_LABELS = [
 const KEY_EVENT_KINDS = [
   'violation', 'budget_warning', 'budget_exceeded',
   'debug_decision', 'rewind', 'task_final',
+  'spec_review_needed', 'spec_approved', 'spec_feedback_received',
 ];
 
 /** 任务状态 → badge CSS 类名映射 */
@@ -33,5 +34,6 @@ const STATUS_CLASS_MAP = {
   FAILED: 'failed',
   RUNNING: 'running',
   CLARIFYING: 'clarifying',
+  REVIEWING: 'reviewing',
   STALE: 'stale',
 };

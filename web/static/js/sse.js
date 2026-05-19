@@ -65,12 +65,17 @@ function startSSE(taskId) {
     if (msg.type === 'status' && taskId === currentTaskId) {
       if (msg.status === 'CLARIFYING') {
         // 竞态保护：判断是「初始状态回放」还是「合法的二次澄清」
-        // 如果距离澄清提交时间 < 5s，说明是 SSE 连接建立时回放的旧状态，忽略
-        // 如果 ≥ 5s 或已清零（收到过 event），说明是后台执行完毕后的二次澄清
         if (_sseClarifySubmittedAt > 0 && (Date.now() - _sseClarifySubmittedAt) < 5000) {
           return;
         }
         // 关闭 SSE（任务已暂停，不再有新事件）
+        source.close();
+        sseSource = null;
+        _sseTaskId = null;
+        loadTaskDetail(taskId);
+        refreshTasks();
+      } else if (msg.status === 'REVIEWING') {
+        // Architect 生成 spec 完成，进入审阅状态
         source.close();
         sseSource = null;
         _sseTaskId = null;
