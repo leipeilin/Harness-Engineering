@@ -3,11 +3,11 @@
  * 负责初始化、视图切换、轮询管理和全局键盘事件绑定
  */
 
-// ── 应用状态 ──
+// 全局状态变量
 let currentTaskId    = null;
 let currentTab       = 'overview';
 let refreshInterval  = null;
-let sseSource        = null;
+// sseSource 已迁移到 sse.js 中的 _detailFlow.内部，这里保留 stub 以免其他地方报未定义
 let _taskData        = null;
 let _currentArtifact = null;
 
@@ -53,8 +53,9 @@ function startPolling() {
   if (refreshInterval) return;
   refreshInterval = setInterval(async () => {
     await refreshTasks();
-    // 有 SSE 连接或正在加载时，不触发轮询详情
-    if (currentTaskId && !sseSource && !_loadingTaskId) {
+    // 仅在 未加载中 且 详情页 FSM 未启动时，轮询补上详情刷新
+    const detailRunning = (typeof _detailFlow !== 'undefined' && _detailFlow);
+    if (currentTaskId && !detailRunning && !_loadingTaskId) {
       const task = await apiFetch(`/api/tasks/${currentTaskId}`).catch(() => null);
       if (task && task.status === 'RUNNING') {
         await loadTaskDetail(currentTaskId);
