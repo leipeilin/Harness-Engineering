@@ -247,12 +247,18 @@ async def _run_task_background(tmp_path: str, task_id: str):
     loop = asyncio.get_running_loop()
     try:
         await loop.run_in_executor(None, _run_orchestrator, tmp_path, task_id)
-        # 检查任务最终状态：CLARIFYING 需要用户澄清，不能当作 done 处理
+        # 检查任务最终状态：CLARIFYING/REVIEWING 需要用户交互，不能当作 done 处理
         task = repo.get_task(task_id)
         if task and task.status == "CLARIFYING":
             await _broadcast_sse(task_id, {
                 "type": "status",
                 "status": "CLARIFYING",
+                "current_gate": task.current_gate,
+            })
+        elif task and task.status == "REVIEWING":
+            await _broadcast_sse(task_id, {
+                "type": "status",
+                "status": "REVIEWING",
                 "current_gate": task.current_gate,
             })
         else:
@@ -510,6 +516,155 @@ async def get_stats():
         "running": running,
         "total_cost_usd": round(total_cost, 4),
     }
+
+
+# ─────────────────────────────────────────────────────────────
+# Spec 审阅 & 历史版本管理 API
+# ─────────────────────────────────────────────────────────────
+class SpecFeedbackRequest(BaseModel):
+    feedback: str
+
+
+class SpecRevisionResponse(BaseModel):
+    id: int | None
+    task_id: str
+    version: int
+    status: str
+    feedback: str | None
+    spec_content: str
+    interfaces_content: str
+    feasibility_content: str
+    created_at: str
+
+
+def _rev_to_resp(rev) -> SpecRevisionResponse:
+    return SpecRevisionResponse(
+        id=rev.id,
+        task_id=rev.task_id,
+        version=rev.version,
+        status=rev.status,
+        feedback=rev.feedback,
+        spec_content=rev.spec_content,
+        interfaces_content=rev.interfaces_content,
+        feasibility_content=rev.feasibility_content,
+        created_at=_fmt_dt(rev.created_at),
+    )
+
+
+@app.get("/api/tasks/{task_id}/spec/current", response_model=SpecRevisionResponse)
+async def get_current_spec(task_id: str):
+    """获取任务当前最新版本的规格文档。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    rev = repo.get_latest_spec_revision(task_id)
+    if rev is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 尚无规格文档")
+    return _rev_to_resp(rev)
+
+
+@app.get("/api/tasks/{task_id}/spec/revisions", response_model=list[SpecRevisionResponse])
+async def list_spec_revisions(task_id: str):
+    """获取任务所有历史版本的规格文档列表。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    revisions = repo.list_spec_revisions(task_id)
+    return [_rev_to_resp(r) for r in revisions]
+
+
+@app.get("/api/tasks/{task_id}/spec/revisions/{version}", response_model=SpecRevisionResponse)
+async def get_spec_revision(task_id: str, version: int):
+    """获取任务指定版本的规格文档。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    rev = repo.get_spec_revision(task_id, version)
+    if rev is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 的版本 {version} 不存在")
+    return _rev_to_resp(rev)
+
+
+@app.post("/api/tasks/{task_id}/spec/feedback", response_model=dict)
+async def submit_spec_feedback(task_id: str, req: SpecFeedbackRequest, background_tasks: BackgroundTasks):
+    """用户对规格文档提交修改意见，Architect 将根据反馈重新生成。"""
+    if not req.feedback.strip():
+        raise HTTPException(status_code=400, detail="反馈内容不能为空")
+
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    if task.status != "REVIEWING":
+        raise HTTPException(
+            status_code=400,
+            detail=f"任务当前状态为 {task.status}，不是 REVIEWING，无法提交反馈",
+        )
+
+    background_tasks.add_task(_resume_after_spec_review, task_id, False, req.feedback)
+    return {"message": "反馈已收到，Architect 正在根据意见修订规格文档", "status": "revising"}
+
+
+@app.post("/api/tasks/{task_id}/spec/approve", response_model=dict)
+async def approve_spec(task_id: str, background_tasks: BackgroundTasks):
+    """用户确认规格文档通过审阅，流水线继续推进。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    if task.status != "REVIEWING":
+        raise HTTPException(
+            status_code=400,
+            detail=f"任务当前状态为 {task.status}，不是 REVIEWING，无法审批",
+        )
+
+    background_tasks.add_task(_resume_after_spec_review, task_id, True, "")
+    return {"message": "规格文档已通过审阅，流水线继续推进", "status": "approved"}
+
+
+async def _resume_after_spec_review(task_id: str, approved: bool, feedback: str):
+    """后台异步恢复 REVIEWING 任务。"""
+    loop = asyncio.get_running_loop()
+    try:
+        await loop.run_in_executor(
+            None, _do_resume_spec_review, task_id, approved, feedback
+        )
+        # 检查任务最终状态
+        task = repo.get_task(task_id)
+        if task and task.status == "REVIEWING":
+            # Architect 再次生成 spec，仍需审阅
+            await _broadcast_sse(task_id, {
+                "type": "status",
+                "status": "REVIEWING",
+                "current_gate": task.current_gate,
+            })
+        elif task and task.status == "CLARIFYING":
+            await _broadcast_sse(task_id, {
+                "type": "status",
+                "status": "CLARIFYING",
+                "current_gate": task.current_gate,
+            })
+        else:
+            await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
+    except Exception as e:
+        await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
+    finally:
+        _running_tasks.pop(task_id, None)
+        if task_id in _sse_subscribers and not _sse_subscribers[task_id]:
+            del _sse_subscribers[task_id]
+
+
+def _do_resume_spec_review(task_id: str, approved: bool, feedback: str) -> None:
+    """同步执行 spec 审阅恢复（在线程池中运行）。"""
+    from harness.orchestrator import Orchestrator
+
+    orch = Orchestrator()
+    orch._ensure_loaded()
+    _running_tasks[task_id] = "running"
+    try:
+        orch.resume_after_spec_review(task_id, approved=approved, feedback=feedback)
+        _running_tasks[task_id] = "done"
+    except Exception:
+        _running_tasks[task_id] = "failed"
+        raise
 
 
 if __name__ == "__main__":

@@ -52,6 +52,9 @@ logger = logging.getLogger("harness.orchestrator")
 
 APPROVAL_AGENTS = {"Architect", "CodeReviewer", "SecurityReviewer", "QA"}
 
+# Architect 在人工磋商模式下不作为批准类 Agent 处理（其 needs_review 走独立分支）
+REVIEW_AGENTS = {"Architect"}
+
 # Phase 2g：允许触发 Debugger 旁路的 Gate（仅代码层失败值得 rewind）
 DEBUGGER_ELIGIBLE_GATES = {"G4_LintBuild", "G5_Review", "G6_Security", "G7_Test"}
 
@@ -94,6 +97,9 @@ class RunOutcome:
     - ``clarifying``：Planner 需要用户澄清，流水线暂停等待用户通过
       ``/api/tasks/{task_id}/clarify`` 提交答复。调用方应直接 return，
       任务状态已由 repo 设置为 CLARIFYING。
+    - ``reviewing``：Architect 生成 spec 等待用户审阅，流水线暂停等待用户通过
+      ``/api/tasks/{task_id}/spec/approve`` 或 ``/api/tasks/{task_id}/spec/feedback``
+      提交审阅结果。调用方应直接 return，任务状态已由 repo 设置为 REVIEWING。
     """
 
     kind: str  # "ok" | "fatal" | "approvable_fail"
@@ -183,7 +189,7 @@ class Orchestrator:
         task = repo.get_task(task_id)
         if task is None:
             raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
-        if task.status in ("DONE", "FAILED", "CLARIFYING"):
+        if task.status in ("DONE", "FAILED", "CLARIFYING", "REVIEWING"):
             logger.info("run_to_end: task %s 已是终态/暂停态 %s，跳过", task_id, task.status)
             return
         self._drive_from(task_id, task.current_gate or "G0_Intake")
@@ -216,6 +222,65 @@ class Orchestrator:
         repo.update_task_gate(task_id, "G0_Intake")
         self._drive_from(task_id, "G0_Intake")
 
+    # ── resume_after_spec_review ─────────────────────────────
+    def resume_after_spec_review(self, task_id: str, *, approved: bool, feedback: str = "") -> None:
+        """用户完成 spec 审阅后，恢复 REVIEWING 任务的流水线执行。
+
+        - approved=True：用户确认通过，流水线继续推进到下一个 Gate
+        - approved=False：用户提交修改意见，Architect 需要根据反馈重新生成 spec
+        """
+        self._ensure_loaded()
+        task = repo.get_task(task_id)
+        if task is None:
+            raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
+        if task.status != "REVIEWING":
+            raise OrchestratorError(
+                "INVALID_STATE",
+                f"task {task_id} 当前状态为 {task.status}，不是 REVIEWING",
+            )
+
+        if approved:
+            # 用户确认通过：标记 spec revision 为 approved，流水线继续推进
+            repo.approve_spec_revision(task_id)
+            repo.append_event(
+                task_id,
+                "spec_approved",
+                gate="G2_Arch",
+                payload={"action": "approved"},
+            )
+            # 恢复为 RUNNING 并从 G2_Arch 的下游继续推进（即 G3_Gen）
+            repo.finalize_task(task_id, "RUNNING")
+            repo.update_task_gate(task_id, "G2_Arch")
+            self._drive_from_next(task_id, "G2_Arch")
+        else:
+            # 用户提交修改意见：记录反馈，重新调度 Architect
+            repo.submit_spec_feedback(task_id, feedback)
+            repo.append_event(
+                task_id,
+                "spec_feedback_received",
+                gate="G2_Arch",
+                payload={"feedback_length": len(feedback)},
+            )
+            # 恢复为 RUNNING 并重跑 G2_Arch（Architect 会读取 spec_feedback）
+            repo.finalize_task(task_id, "RUNNING")
+            repo.update_task_gate(task_id, "G2_Arch")
+            self._drive_from(task_id, "G2_Arch")
+
+    def _drive_from_next(self, task_id: str, current_gate: str) -> None:
+        """从 current_gate 的下一个 forward edge 开始推进（跳过 current_gate 本身）。"""
+        assert self._workflow is not None
+        edges = self._workflow.get("forward_edges") or []
+        forward_map: dict[str, str] = {}
+        for e in edges:
+            if isinstance(e, dict):
+                forward_map[e["from"]] = e["to"]
+        next_gate = forward_map.get(current_gate)
+        if next_gate is None:
+            self._fail(task_id, f"NO_FORWARD_EDGE_FROM:{current_gate}")
+            return
+        repo.append_event(task_id, "gate_exit", gate=current_gate)
+        self._drive_from(task_id, next_gate)
+
     # ── resume ───────────────────────────────────────────────
     def resume(self, task_id: str) -> None:
         """从断点 ``current_gate`` 续跑。
@@ -230,7 +295,7 @@ class Orchestrator:
         task = repo.get_task(task_id)
         if task is None:
             raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
-        if task.status in ("DONE", "FAILED", "CLARIFYING"):
+        if task.status in ("DONE", "FAILED", "CLARIFYING", "REVIEWING"):
             logger.info("resume: task %s 已是终态/暂停态 %s，跳过", task_id, task.status)
             return
         current_gate = task.current_gate or "G0_Intake"
@@ -341,6 +406,10 @@ class Orchestrator:
 
             # outcome.kind == "clarifying" —— Planner 需要用户澄清，暂停流水线
             if outcome.kind == "clarifying":
+                return
+
+            # outcome.kind == "reviewing" —— Architect 生成 spec 等待用户审阅
+            if outcome.kind == "reviewing":
                 return
 
             # outcome.kind == "approvable_fail" —— 尝试触发 Debugger 自愈
@@ -610,6 +679,15 @@ class Orchestrator:
         except Exception as exc:  # pragma: no cover
             logger.warning("注入 debug_feedback 失败：%s", exc)
 
+        # 人工磋商：若 Architect 需要重跑，注入最新的用户反馈到 payload
+        if agent_name == "Architect":
+            try:
+                latest_rev = repo.get_latest_spec_revision(task_id)
+                if latest_rev and latest_rev.status == "revision_requested" and latest_rev.feedback:
+                    payload["spec_feedback"] = latest_rev.feedback
+            except Exception as exc:  # pragma: no cover
+                logger.warning("注入 spec_feedback 失败：%s", exc)
+
         msg = new_message(
             from_="Orchestrator",
             to=agent_name,  # type: ignore[arg-type]
@@ -725,6 +803,19 @@ class Orchestrator:
             )
             logger.info("task %s 进入 CLARIFYING 状态，等待用户澄清", task_id)
             return RunOutcome(kind="clarifying", reason="NEEDS_CLARIFICATION")
+
+        # —— needs_review：Architect 生成 spec 等待用户审阅，暂停流水线 ——
+        if result.status == "needs_review":
+            repo.set_task_reviewing(task_id)
+            repo.append_event(
+                task_id,
+                "spec_review_needed",
+                gate=gate,
+                agent=agent_name,
+                payload={"message": "规格文档已生成，等待用户审阅确认"},
+            )
+            logger.info("task %s 进入 REVIEWING 状态，等待用户审阅 spec", task_id)
+            return RunOutcome(kind="reviewing", reason="NEEDS_REVIEW")
 
         # —— Phase 2g：区分 fatal vs approvable_fail ——
         # 批准类 Agent 的 verdict=FAIL → approvable_fail（可触发 Debugger）

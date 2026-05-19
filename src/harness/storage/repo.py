@@ -13,7 +13,7 @@ from typing import Any
 from sqlmodel import Session, select
 
 from harness.storage.db import session_scope
-from harness.storage.models import Artifact, Message, Task, TaskEvent
+from harness.storage.models import Artifact, Message, Task, TaskEvent, SpecRevision
 
 DEFAULT_ARTIFACTS_ROOT = Path("./artifacts")
 
@@ -71,6 +71,17 @@ def finalize_task(task_id: str, status: str) -> None:
         if task is None:
             raise ValueError(f"TASK_NOT_FOUND: {task_id}")
         task.status = status
+        task.updated_at = _utcnow()
+        s.add(task)
+
+
+def set_task_reviewing(task_id: str) -> None:
+    """将任务状态切换为 REVIEWING（等待用户审阅 spec）。"""
+    with session_scope() as s:
+        task = s.get(Task, task_id)
+        if task is None:
+            raise ValueError(f"TASK_NOT_FOUND: {task_id}")
+        task.status = "REVIEWING"
         task.updated_at = _utcnow()
         s.add(task)
 
@@ -306,6 +317,114 @@ def artifact_hashes(task_id: str) -> list[str]:
     return sorted(a.hash for a in list_artifacts(task_id))
 
 
+# ─────────────────────────────────────────────────────────────
+# Spec Revisions（规格文档版本管理）
+# ─────────────────────────────────────────────────────────────
+def create_spec_revision(
+    task_id: str,
+    *,
+    spec_content: str,
+    interfaces_content: str = "",
+    feasibility_content: str = "",
+) -> SpecRevision:
+    """创建新的 spec 版本记录。version 自动递增。"""
+    with session_scope() as s:
+        # 查询当前最大版本号
+        stmt = (
+            select(SpecRevision.version)
+            .where(SpecRevision.task_id == task_id)
+            .order_by(SpecRevision.version.desc())
+            .limit(1)
+        )
+        last_ver = s.exec(stmt).first()
+        next_ver = (last_ver + 1) if last_ver is not None else 1
+
+        rev = SpecRevision(
+            task_id=task_id,
+            version=next_ver,
+            spec_content=spec_content,
+            interfaces_content=interfaces_content,
+            feasibility_content=feasibility_content,
+            status="pending_review",
+        )
+        s.add(rev)
+        s.flush()
+        s.refresh(rev)
+        return rev
+
+
+def get_latest_spec_revision(task_id: str) -> SpecRevision | None:
+    """获取指定任务的最新 spec 版本。"""
+    with session_scope() as s:
+        stmt = (
+            select(SpecRevision)
+            .where(SpecRevision.task_id == task_id)
+            .order_by(SpecRevision.version.desc())
+            .limit(1)
+        )
+        return s.exec(stmt).first()
+
+
+def get_spec_revision(task_id: str, version: int) -> SpecRevision | None:
+    """获取指定任务的指定版本 spec。"""
+    with session_scope() as s:
+        stmt = (
+            select(SpecRevision)
+            .where(SpecRevision.task_id == task_id, SpecRevision.version == version)
+        )
+        return s.exec(stmt).first()
+
+
+def list_spec_revisions(task_id: str) -> list[SpecRevision]:
+    """列出指定任务的所有 spec 版本（按版本号升序）。"""
+    with session_scope() as s:
+        stmt = (
+            select(SpecRevision)
+            .where(SpecRevision.task_id == task_id)
+            .order_by(SpecRevision.version.asc())
+        )
+        return list(s.exec(stmt).all())
+
+
+def submit_spec_feedback(task_id: str, feedback: str) -> SpecRevision | None:
+    """用户对最新版本提交修改意见，将其状态改为 revision_requested。"""
+    with session_scope() as s:
+        stmt = (
+            select(SpecRevision)
+            .where(SpecRevision.task_id == task_id)
+            .order_by(SpecRevision.version.desc())
+            .limit(1)
+        )
+        rev = s.exec(stmt).first()
+        if rev is None:
+            return None
+        rev.status = "revision_requested"
+        rev.feedback = feedback
+        s.add(rev)
+        s.flush()
+        s.refresh(rev)
+        return rev
+
+
+def approve_spec_revision(task_id: str) -> SpecRevision | None:
+    """用户确认通过最新版本的 spec，将其状态改为 approved。"""
+    with session_scope() as s:
+        stmt = (
+            select(SpecRevision)
+            .where(SpecRevision.task_id == task_id)
+            .order_by(SpecRevision.version.desc())
+            .limit(1)
+        )
+        rev = s.exec(stmt).first()
+        if rev is None:
+            return None
+        rev.status = "approved"
+        s.add(rev)
+        s.flush()
+        s.refresh(rev)
+        return rev
+
+
 __all__ = [
     "OwnershipViolation",
     "create_task",
@@ -313,6 +432,7 @@ __all__ = [
     "list_tasks",
     "update_task_gate",
     "finalize_task",
+    "set_task_reviewing",
     "set_clarification_questions",
     "set_clarification_answer",
     "append_event",
@@ -322,4 +442,10 @@ __all__ = [
     "list_artifacts",
     "read_artifact",
     "artifact_hashes",
+    "create_spec_revision",
+    "get_latest_spec_revision",
+    "get_spec_revision",
+    "list_spec_revisions",
+    "submit_spec_feedback",
+    "approve_spec_revision",
 ]

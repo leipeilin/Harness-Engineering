@@ -24,7 +24,7 @@ class Task(SQLModel, table=True):
     id: str = Field(primary_key=True, index=True)
     title: str = ""
     requirement: str = ""
-    status: str = Field(default="RUNNING", index=True)  # RUNNING/DONE/FAILED/CLARIFYING
+    status: str = Field(default="RUNNING", index=True)  # RUNNING/DONE/FAILED/CLARIFYING/REVIEWING
     current_gate: str = Field(default="G0_Intake", index=True)
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
@@ -129,6 +129,28 @@ class LLMCache(SQLModel, table=True):
     expires_at: datetime | None = None
 
 
+class SpecRevision(SQLModel, table=True):
+    """规格文档历史版本表：记录每次 Architect 生成/修订的 spec 快照。
+
+    用于架构设计阶段的人工磋商机制：
+    - 每次 Architect 生成 spec 后，创建一条 revision 记录
+    - 用户审阅后可提交反馈意见（feedback），Architect 据此修订并生成新版本
+    - 迭代直至用户确认通过（status='approved'）
+    """
+
+    __tablename__ = "spec_revisions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    task_id: str = Field(index=True)
+    version: int = Field(default=1)  # 版本号，从 1 递增
+    spec_content: str = ""  # spec.md 的完整文本内容
+    interfaces_content: str = ""  # interfaces.yaml 的完整文本内容
+    feasibility_content: str = ""  # feasibility.md 的完整文本内容
+    status: str = Field(default="pending_review")  # pending_review / revision_requested / approved
+    feedback: str | None = None  # 用户的修改意见/反馈
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
 __all__ = [
     "Task",
     "TaskEvent",
@@ -136,4 +158,5 @@ __all__ = [
     "Artifact",
     "LLMCall",
     "LLMCache",
+    "SpecRevision",
 ]

@@ -21,6 +21,7 @@ from harness.agents.base import AgentContext, BaseAgent
 from harness.agents.prompts import render
 from harness.contracts.hemcp import AgentResult, HEMessage
 from harness.llm import ArchitectOutput, call_llm
+from harness.storage import repo as storage_repo
 
 _SYSTEM_PROMPT = (
     "You are Architect, an agent that produces machine-checkable FR contracts "
@@ -175,6 +176,15 @@ class Architect(BaseAgent):
             # taskcard 缺失，走 Stub 兜底（不调 LLM 省 token）
             return self._act(msg, ctx)
 
+        # 检查是否有用户反馈需要纳入（人工磋商机制）
+        spec_feedback = msg.payload.get("spec_feedback") or ""
+        previous_spec = ""
+        if spec_feedback:
+            # 读取上一版本的 spec 内容，供 LLM 参考修订
+            latest_rev = storage_repo.get_latest_spec_revision(ctx.task_id)
+            if latest_rev:
+                previous_spec = latest_rev.spec_content
+
         user_prompt = render(
             "architect",
             task_id=ctx.task_id,
@@ -184,6 +194,8 @@ class Architect(BaseAgent):
             write_scope=taskcard.get("write_scope") or [],
             planner_reasoning=taskcard.get("planner_reasoning") or "",
             error_registry=_load_error_registry(),
+            spec_feedback=spec_feedback,
+            previous_spec=previous_spec,
         )
 
         tier = (self.contract.get("model_tier") or "large").strip() or "large"
@@ -207,6 +219,14 @@ class Architect(BaseAgent):
             self.write(ctx, "feasibility.md", feasibility_text),
         ]
 
+        # 创建 spec 版本记录（用于历史版本管理和人工审阅）
+        storage_repo.create_spec_revision(
+            task_id=ctx.task_id,
+            spec_content=spec_text,
+            interfaces_content=interfaces_text,
+            feasibility_content=feasibility_text,
+        )
+
         verdict = self._verdict_from_feasibility(llm_out)
         reason_chain = [
             f"Architect(llm): 使用 tier={tier} 调用 DeepSeek，"
@@ -218,13 +238,14 @@ class Architect(BaseAgent):
             f"cx={llm_out.feasibility.complexity}/"
             f"cost={llm_out.feasibility.cost}）",
             "Architect(llm): spec.md / interfaces.yaml / feasibility.md 已落盘",
+            "Architect(llm): 规格文档已提交人工审阅，等待用户确认",
         ]
         return AgentResult(
-            status="ok",
+            status="needs_review",
             verdict=verdict,
             artifacts=arts,
             reason_chain=reason_chain,
-            next_hint="Generator 按 interfaces 生成代码",
+            next_hint="等待用户通过 /api/tasks/{task_id}/spec/approve 确认规格文档",
         )
 
     # ── 内部：taskcard 解析 ────────────────────────────────────
