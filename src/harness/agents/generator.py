@@ -14,6 +14,7 @@ from textwrap import dedent
 from harness.agents.base import AgentContext, BaseAgent
 from harness.agents.prompts import render
 from harness.contracts.hemcp import AgentResult, HEMessage
+from harness.contracts.states import AgentStatus
 from harness.llm import GeneratorOutput, call_llm
 
 logger = logging.getLogger("harness.agents.generator")
@@ -57,7 +58,7 @@ class Generator(BaseAgent):
             self.write(ctx, "CHANGES.md", changes),
         ]
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=None,
             artifacts=arts,
             reason_chain=[
@@ -152,19 +153,19 @@ class Generator(BaseAgent):
             reason_chain.append(f"Generator(llm): 被丢弃的路径样例={dropped[:3]}")
 
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=None,
             artifacts=arts,
             reason_chain=reason_chain,
             next_hint="G4_LintBuild 继续",
         )
 
-    # ── G4_LintBuild（与 Stub 共用） ────────────────────────
+    # ── G4_LintBuild（与 Stub 共用） ──────────────────────
     def _act_lint_build(self, ctx: AgentContext) -> AgentResult:
         report = {"lint": "PASS", "build": "PASS", "warnings": []}
         art = self.write(ctx, "build_report.json", json.dumps(report, indent=2))
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=None,
             artifacts=[art],
             reason_chain=[
@@ -173,7 +174,6 @@ class Generator(BaseAgent):
             ],
             next_hint="CodeReviewer 可评审",
         )
-
     # ── 内部：读取上游 artifact ──────────────────────────
     @staticmethod
     def _load_upstream(ctx: AgentContext) -> tuple[str | None, str | None]:

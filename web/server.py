@@ -43,6 +43,7 @@ from pydantic import BaseModel
 from harness.storage import repo
 from harness.storage.db import init_db, session_scope
 from harness.storage.models import LLMCall
+from harness.contracts.states import TERMINAL_TASK_STATUSES, TaskStatus
 from sqlmodel import select
 
 # 初始化数据库
@@ -227,7 +228,7 @@ async def clarify_task(task_id: str, req: ClarifyRequest, background_tasks: Back
     task = repo.get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
-    if task.status != "CLARIFYING":
+    if task.status != TaskStatus.CLARIFYING:
         raise HTTPException(
             status_code=400,
             detail=f"任务当前状态为 {task.status}，不是 CLARIFYING，无需澄清",
@@ -259,19 +260,19 @@ async def _broadcast_terminal_status(task_id: str) -> None:
     if task is None:
         await _broadcast_sse(task_id, {"type": "error", "message": "任务不存在"})
         return
-    if task.status == "CLARIFYING":
+    if task.status == TaskStatus.CLARIFYING:
         await _broadcast_sse(task_id, {
             "type": "status",
             "status": "CLARIFYING",
             "current_gate": task.current_gate,
         })
-    elif task.status == "REVIEWING":
+    elif task.status == TaskStatus.REVIEWING:
         await _broadcast_sse(task_id, {
             "type": "status",
             "status": "REVIEWING",
             "current_gate": task.current_gate,
         })
-    elif task.status == "FAILED":
+    elif task.status == TaskStatus.FAILED:
         await _broadcast_sse(task_id, {
             "type": "error",
             "message": f"任务执行失败（{task.current_gate}）",
@@ -487,7 +488,7 @@ async def task_stream(task_id: str):
             yield f"data: {status_data}\n\n"
 
         # 如果任务已完成，直接结束
-        if t and t.status in ("DONE", "FAILED"):
+        if t and t.status in TERMINAL_TASK_STATUSES:
             _sse_subscribers.get(task_id, []).remove(queue)
             return
 
@@ -546,7 +547,7 @@ async def task_stream(task_id: str):
                     pushed_any = True
 
                 # 终态检测：DONE/FAILED 直接结束流
-                if cur_t is not None and cur_t.status in ("DONE", "FAILED"):
+                if cur_t is not None and cur_t.status in TERMINAL_TASK_STATUSES:
                     yield f"data: {json.dumps({'type': 'done', 'task_id': task_id}, ensure_ascii=False)}\n\n"
                     break
 
@@ -584,9 +585,9 @@ async def get_stats():
     """获取全局统计信息。"""
     tasks = repo.list_tasks()
     total = len(tasks)
-    done = sum(1 for t in tasks if t.status == "DONE")
-    failed = sum(1 for t in tasks if t.status == "FAILED")
-    running = sum(1 for t in tasks if t.status == "RUNNING")
+    done = sum(1 for t in tasks if t.status == TaskStatus.DONE)
+    failed = sum(1 for t in tasks if t.status == TaskStatus.FAILED)
+    running = sum(1 for t in tasks if t.status == TaskStatus.RUNNING)
     total_cost = sum(float(t.cost_used_usd or 0) for t in tasks)
 
     return {
@@ -674,7 +675,7 @@ async def submit_spec_feedback(task_id: str, req: SpecFeedbackRequest, backgroun
     task = repo.get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
-    if task.status != "REVIEWING":
+    if task.status != TaskStatus.REVIEWING:
         raise HTTPException(
             status_code=400,
             detail=f"任务当前状态为 {task.status}，不是 REVIEWING，无法提交反馈",
@@ -690,7 +691,7 @@ async def approve_spec(task_id: str, background_tasks: BackgroundTasks):
     task = repo.get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
-    if task.status != "REVIEWING":
+    if task.status != TaskStatus.REVIEWING:
         raise HTTPException(
             status_code=400,
             detail=f"任务当前状态为 {task.status}，不是 REVIEWING，无法审批",

@@ -23,7 +23,7 @@ help:
 	@echo "  install         安装 pyproject.toml 的 [project] + [dev] 依赖"
 	@echo "  install-web     安装 Web 服务依赖（fastapi + uvicorn + playwright）"
 	@echo "  sync            从 SSOT 回灌错误码表与前端 i18n（会写文件）"
-	@echo "  check           --check 模式，检测 SSOT 与衍生物漂移（CI 用）"
+	@echo "  check           --check 模式，检测 SSOT 与衍生物漂移 + 状态枚举一致性（CI 用）"
 	@echo "  validate        校验样例 SPEC 的 contract: 块与错误码引用"
 	@echo "  lint-contracts  三步校验 workflow.yaml + contracts/*.yaml"
 	@echo "  bootstrap       建立本地运行目录 var/ artifacts/"
@@ -50,6 +50,7 @@ sync:
 check:
 	$(PYTHON) scripts/sync_error_table.py --check
 	$(PYTHON) scripts/gen_i18n.py --check
+	$(PYTHON) scripts/check_status_consistency.py
 
 validate:
 	$(PYTHON) scripts/validate_spec.py $(SAMPLE_SPEC)

@@ -12,6 +12,11 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from harness.contracts.states import (
+    SpecRevisionStatus,
+    TaskStatus,
+    assert_task_transition,
+)
 from harness.storage.db import session_scope
 from harness.storage.models import Artifact, Message, Task, TaskEvent, SpecRevision
 
@@ -65,14 +70,27 @@ def update_task_gate(task_id: str, gate: str) -> None:
         s.add(task)
 
 
-def finalize_task(task_id: str, status: str) -> None:
+def _transition_task_status(
+    session: Session, task: Task, target: TaskStatus
+) -> None:
+    """中央化的 Task 状态转移：先校验合法性，再写入。
+
+    这是唯一允许修改 ``Task.status`` 的入口。任何走此函数之外的 SET
+    都会被 CI 守卫（``scripts/check_status_consistency.py``）拦下。
+    """
+    assert_task_transition(task.status, target)
+    task.status = target.value  # 存入 DB 的是纯字符串，保证跨进程序列化一致
+    task.updated_at = _utcnow()
+    session.add(task)
+
+
+def finalize_task(task_id: str, status: str | TaskStatus) -> None:
+    target = TaskStatus(status) if not isinstance(status, TaskStatus) else status
     with session_scope() as s:
         task = s.get(Task, task_id)
         if task is None:
             raise ValueError(f"TASK_NOT_FOUND: {task_id}")
-        task.status = status
-        task.updated_at = _utcnow()
-        s.add(task)
+        _transition_task_status(s, task, target)
 
 
 def set_task_reviewing(task_id: str) -> None:
@@ -81,9 +99,7 @@ def set_task_reviewing(task_id: str) -> None:
         task = s.get(Task, task_id)
         if task is None:
             raise ValueError(f"TASK_NOT_FOUND: {task_id}")
-        task.status = "REVIEWING"
-        task.updated_at = _utcnow()
-        s.add(task)
+        _transition_task_status(s, task, TaskStatus.REVIEWING)
 
 
 def set_clarification_questions(task_id: str, questions_json: str) -> None:
@@ -92,10 +108,8 @@ def set_clarification_questions(task_id: str, questions_json: str) -> None:
         task = s.get(Task, task_id)
         if task is None:
             raise ValueError(f"TASK_NOT_FOUND: {task_id}")
-        task.status = "CLARIFYING"
         task.clarification_questions = questions_json
-        task.updated_at = _utcnow()
-        s.add(task)
+        _transition_task_status(s, task, TaskStatus.CLARIFYING)
 
 
 def set_clarification_answer(task_id: str, answer: str) -> None:
@@ -105,9 +119,7 @@ def set_clarification_answer(task_id: str, answer: str) -> None:
         if task is None:
             raise ValueError(f"TASK_NOT_FOUND: {task_id}")
         task.clarification_answer = answer
-        task.status = "RUNNING"
-        task.updated_at = _utcnow()
-        s.add(task)
+        _transition_task_status(s, task, TaskStatus.RUNNING)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -345,7 +357,7 @@ def create_spec_revision(
             spec_content=spec_content,
             interfaces_content=interfaces_content,
             feasibility_content=feasibility_content,
-            status="pending_review",
+            status=SpecRevisionStatus.PENDING_REVIEW.value,
         )
         s.add(rev)
         s.flush()
@@ -398,7 +410,7 @@ def submit_spec_feedback(task_id: str, feedback: str) -> SpecRevision | None:
         rev = s.exec(stmt).first()
         if rev is None:
             return None
-        rev.status = "revision_requested"
+        rev.status = SpecRevisionStatus.REVISION_REQUESTED.value
         rev.feedback = feedback
         s.add(rev)
         s.flush()
@@ -418,7 +430,7 @@ def approve_spec_revision(task_id: str) -> SpecRevision | None:
         rev = s.exec(stmt).first()
         if rev is None:
             return None
-        rev.status = "approved"
+        rev.status = SpecRevisionStatus.APPROVED.value
         s.add(rev)
         s.flush()
         s.refresh(rev)

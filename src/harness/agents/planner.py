@@ -11,6 +11,7 @@ import json
 from harness.agents.base import AgentContext, BaseAgent
 from harness.agents.prompts import render
 from harness.contracts.hemcp import AgentResult, HEMessage
+from harness.contracts.states import AgentStatus
 from harness.llm import PlannerOutput, call_llm
 
 _SYSTEM_PROMPT = (
@@ -41,7 +42,7 @@ class Planner(BaseAgent):
         }
         art = self.write(ctx, "taskcard.json", json.dumps(taskcard, ensure_ascii=False, indent=2))
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=None,  # Planner 非批准类 Agent
             artifacts=[art],
             reason_chain=[
@@ -94,7 +95,7 @@ class Planner(BaseAgent):
                 json.dumps(clarification_payload, ensure_ascii=False, indent=2),
             )
             return AgentResult(
-                status="needs_clarification",
+                status=AgentStatus.NEEDS_CLARIFICATION,
                 verdict=None,
                 artifacts=[art],
                 reason_chain=[
@@ -145,7 +146,7 @@ class Planner(BaseAgent):
             "Planner(llm): taskcard.json 已落盘",
         ]
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=None,
             artifacts=[art],
             reason_chain=reason_chain,

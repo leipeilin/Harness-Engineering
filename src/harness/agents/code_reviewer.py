@@ -15,6 +15,7 @@ from typing import Any
 from harness.agents.base import AgentContext, BaseAgent
 from harness.agents.prompts import render
 from harness.contracts.hemcp import AgentResult, HEMessage
+from harness.contracts.states import AgentStatus, Verdict
 from harness.llm import CodeReviewOutput, call_llm
 
 logger = logging.getLogger("harness.agents.code_reviewer")
@@ -61,8 +62,8 @@ class CodeReviewer(BaseAgent):
         stub_pass = os.environ.get("HARNESS_STUB_PASS", "").strip().lower() in ("on", "1", "true", "yes")
         if stub_pass:
             return AgentResult(
-                status="ok",
-                verdict="PASS",
+                status=AgentStatus.OK,
+                verdict=Verdict.PASS,
                 artifacts=[art],
                 reason_chain=[
                     "CodeReviewer(stub): 对 src/*.py 与 spec.md 交叉比对，contract 块字段一致",
@@ -71,8 +72,8 @@ class CodeReviewer(BaseAgent):
                 next_hint="SecurityReviewer 开始安全评审",
             )
         return AgentResult(
-            status="ok",
-            verdict="FAIL",
+            status=AgentStatus.OK,
+            verdict=Verdict.FAIL,
             artifacts=[art],
             reason_chain=[
                 "CodeReviewer(stub): 当前走的是 Stub 降级路径，无法对产物做实质性评审",
@@ -138,8 +139,8 @@ class CodeReviewer(BaseAgent):
         ]
 
         return AgentResult(
-            status="ok",
-            verdict=llm_out.verdict,
+            status=AgentStatus.OK,
+            verdict=Verdict(llm_out.verdict),
             artifacts=[art],
             metrics={
                 "findings_total": len(llm_out.findings),

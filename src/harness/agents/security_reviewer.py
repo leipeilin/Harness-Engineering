@@ -16,6 +16,7 @@ from typing import Any
 from harness.agents.base import AgentContext, BaseAgent
 from harness.agents.prompts import render
 from harness.contracts.hemcp import AgentResult, HEMessage
+from harness.contracts.states import AgentStatus, Verdict
 from harness.llm import SecurityReviewOutput, call_llm
 
 # 复用 architect 里已经实现的错误码 SSOT 加载器（避免重复实现）
@@ -66,8 +67,8 @@ class SecurityReviewer(BaseAgent):
         stub_pass = os.environ.get("HARNESS_STUB_PASS", "").strip().lower() in ("on", "1", "true", "yes")
         if stub_pass:
             return AgentResult(
-                status="ok",
-                verdict="PASS",
+                status=AgentStatus.OK,
+                verdict=Verdict.PASS,
                 artifacts=[art],
                 metrics={"findings": []},
                 reason_chain=[
@@ -77,8 +78,8 @@ class SecurityReviewer(BaseAgent):
                 next_hint="QA 进入测试阶段",
             )
         return AgentResult(
-            status="ok",
-            verdict="FAIL",
+            status=AgentStatus.OK,
+            verdict=Verdict.FAIL,
             artifacts=[art],
             metrics={"findings": []},
             reason_chain=[
@@ -126,13 +127,14 @@ class SecurityReviewer(BaseAgent):
         # ── 二次兜底：P0 findings 必须阻断，不相信 LLM 的自我评定 ──
         p0_count = sum(1 for f in llm_out.findings if f.severity == "P0")
         p1_count = sum(1 for f in llm_out.findings if f.severity == "P1")
-        effective_verdict = llm_out.verdict
+        # 把 LLM 返回的 str verdict 转为枚举（LLM schema 已保证 PASS/FAIL）
+        effective_verdict: Verdict = Verdict(llm_out.verdict)
         override_note = ""
-        if p0_count > 0 and effective_verdict != "FAIL":
-            effective_verdict = "FAIL"
+        if p0_count > 0 and effective_verdict != Verdict.FAIL:
+            effective_verdict = Verdict.FAIL
             override_note = f"（Agent 兜底：命中 {p0_count} 条 P0，强制 FAIL）"
-        elif p1_count >= 2 and effective_verdict != "FAIL":
-            effective_verdict = "FAIL"
+        elif p1_count >= 2 and effective_verdict != Verdict.FAIL:
+            effective_verdict = Verdict.FAIL
             override_note = f"（Agent 兜底：命中 {p1_count} 条 P1，强制 FAIL）"
 
         report_text = _render_security_md(
@@ -151,7 +153,7 @@ class SecurityReviewer(BaseAgent):
         ]
 
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=effective_verdict,
             artifacts=[art],
             metrics={
@@ -223,7 +225,7 @@ _SOURCE_EXTENSIONS: set[str] = {
 def _render_security_md(
     task_id: str,
     out: SecurityReviewOutput,
-    effective_verdict: str,
+    effective_verdict: Verdict,
     override_note: str,
 ) -> str:
     """渲染 review_report_security.md；effective_verdict 为 agent 兜底后的最终裁决。"""
@@ -232,8 +234,8 @@ def _render_security_md(
     lines.append("")
     lines.append(f"- task_id: {task_id}")
     lines.append("- reviewer: SecurityReviewer (llm)")
-    lines.append(f"- verdict: {effective_verdict}{override_note}")
-    if out.verdict != effective_verdict:
+    lines.append(f"- verdict: {effective_verdict.value}{override_note}")
+    if out.verdict != effective_verdict.value:
         lines.append(f"- llm_original_verdict: {out.verdict}")
     lines.append("")
     lines.append("## 评审摘要")

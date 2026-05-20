@@ -21,6 +21,7 @@ from typing import Any
 from harness.agents.base import AgentContext, BaseAgent
 from harness.agents.prompts import render
 from harness.contracts.hemcp import AgentResult, HEMessage
+from harness.contracts.states import AgentStatus
 from harness.llm import ObserverOutput, call_llm
 from harness.llm.config import load_llm_config, resolve_model_for_tier
 from harness.storage import db as db_mod
@@ -83,7 +84,7 @@ class Observer(BaseAgent):
             DELIVERY_TEMPLATE.format(task_id=ctx.task_id),
         )
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=None,
             artifacts=[art],
             reason_chain=[
@@ -166,7 +167,7 @@ class Observer(BaseAgent):
         ]
 
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=None,  # Observer 不做裁决
             artifacts=[art],
             metrics={

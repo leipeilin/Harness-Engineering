@@ -20,6 +20,7 @@ import yaml
 from harness.agents.base import AgentContext, BaseAgent
 from harness.agents.prompts import render
 from harness.contracts.hemcp import AgentResult, HEMessage
+from harness.contracts.states import AgentStatus, Verdict
 from harness.llm import ArchitectOutput, call_llm
 from harness.storage import repo as storage_repo
 
@@ -159,8 +160,8 @@ class Architect(BaseAgent):
             self.write(ctx, "feasibility.md", FEASIBILITY_MD),
         ]
         return AgentResult(
-            status="ok",
-            verdict="PASS",
+            status=AgentStatus.OK,
+            verdict=Verdict.PASS,
             artifacts=arts,
             reason_chain=[
                 "Architect(stub): 已基于 taskcard 产出 spec.md / interfaces.yaml / feasibility.md",
@@ -241,7 +242,7 @@ class Architect(BaseAgent):
             "Architect(llm): 规格文档已提交人工审阅，等待用户确认",
         ]
         return AgentResult(
-            status="needs_review",
+            status=AgentStatus.NEEDS_REVIEW,
             verdict=verdict,
             artifacts=arts,
             reason_chain=reason_chain,
@@ -374,7 +375,7 @@ class Architect(BaseAgent):
         return "\n".join(lines)
 
     @staticmethod
-    def _verdict_from_feasibility(out: ArchitectOutput) -> str:
+    def _verdict_from_feasibility(out: ArchitectOutput) -> Verdict:
         """把四维结论聚合为 Agent 的 PASS / FAIL。
 
         - 任一 FAIL → FAIL（阻断下游）
@@ -384,8 +385,8 @@ class Architect(BaseAgent):
         f = out.feasibility
         dims = (f.performance, f.security, f.complexity, f.cost)
         if "FAIL" in dims:
-            return "FAIL"
-        return "PASS"
+            return Verdict.FAIL
+        return Verdict.PASS
 
 
 def _field_primitive(spec: str) -> str:

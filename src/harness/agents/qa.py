@@ -19,6 +19,7 @@ from textwrap import dedent
 from typing import Any
 from harness.agents.base import AgentContext, BaseAgent
 from harness.contracts.hemcp import AgentResult, HEMessage
+from harness.contracts.states import AgentStatus, Verdict
 from harness.agents.prompts import render
 from harness.llm import QAOutput, call_llm
 from harness.runners import PytestResult, run_pytest_with_coverage
@@ -85,8 +86,8 @@ class QA(BaseAgent):
                 self.write(ctx, "coverage_report.json", json.dumps(coverage, indent=2)),
             ]
             return AgentResult(
-                status="ok",
-                verdict="PASS",
+                status=AgentStatus.OK,
+                verdict=Verdict.PASS,
                 artifacts=arts,
                 metrics={"coverage": 1.0, "passed": 1, "failed": 0},
                 reason_chain=[
@@ -108,8 +109,8 @@ class QA(BaseAgent):
             self.write(ctx, "coverage_report.json", json.dumps(coverage, indent=2)),
         ]
         return AgentResult(
-            status="ok",
-            verdict="FAIL",
+            status=AgentStatus.OK,
+            verdict=Verdict.FAIL,
             artifacts=arts,
             metrics={"coverage": 0.0, "passed": 0, "failed": 0},
             reason_chain=[
@@ -208,28 +209,28 @@ class QA(BaseAgent):
             real_cov = real_result.line_coverage if real_result.line_coverage is not None else 0.0
             # 真跑失败 or 覆盖率低 or 0 条测试 → FAIL
             if real_result.status == "failed" or real_result.failed > 0 or real_result.errors > 0:
-                effective_verdict = "FAIL"
+                effective_verdict = Verdict.FAIL
                 override_note = (
                     f"（Agent 兜底：真跑 failed={real_result.failed} "
                     f"errors={real_result.errors}，强制 FAIL）"
                 )
             elif real_result.total == 0:
-                effective_verdict = "FAIL"
+                effective_verdict = Verdict.FAIL
                 override_note = "（Agent 兜底：真跑 0 条测试被收集，强制 FAIL）"
             elif real_cov < threshold:
-                effective_verdict = "FAIL"
+                effective_verdict = Verdict.FAIL
                 override_note = (
                     f"（Agent 兜底：真跑 coverage={real_cov:.2f} "
                     f"低于阈值 {threshold}，强制 FAIL）"
                 )
             else:
-                effective_verdict = "PASS"
+                effective_verdict = Verdict.PASS
             effective_coverage = real_cov
         else:
             # 无真跑数据：回退到 LLM 自评估（A 方案老路径）
-            effective_verdict = llm_out.verdict
-            if llm_out.coverage_estimate < threshold and effective_verdict != "FAIL":
-                effective_verdict = "FAIL"
+            effective_verdict = Verdict(llm_out.verdict)
+            if llm_out.coverage_estimate < threshold and effective_verdict != Verdict.FAIL:
+                effective_verdict = Verdict.FAIL
                 override_note = (
                     f"（Agent 兜底：coverage_estimate={llm_out.coverage_estimate:.2f} "
                     f"低于阈值 {threshold}，强制 FAIL）"
@@ -255,7 +256,7 @@ class QA(BaseAgent):
             "line_coverage": float(effective_coverage),
             "branch_coverage": float(effective_coverage),
             "threshold": threshold,
-            "status": "PASS" if effective_verdict == "PASS" else "FAIL",
+            "status": "PASS" if effective_verdict == Verdict.PASS else "FAIL",
             "executed": real_result is not None and real_result.status in ("ok", "failed"),
             "source": (
                 "pytest_real_run"
@@ -334,7 +335,7 @@ class QA(BaseAgent):
             )
 
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=effective_verdict,
             artifacts=artifacts,
             metrics=metrics,
@@ -415,7 +416,7 @@ def _render_test_report_md(
     task_id: str,
     out: QAOutput,
     valid_cases: list,
-    effective_verdict: str,
+    effective_verdict: Verdict,
     override_note: str,
     threshold: float,
     real_result: PytestResult | None = None,
@@ -434,8 +435,8 @@ def _render_test_report_md(
         lines.append(
             "- framework: pytest (llm-generated, not executed)"
         )
-    lines.append(f"- verdict: {effective_verdict}{override_note}")
-    if out.verdict != effective_verdict:
+    lines.append(f"- verdict: {effective_verdict.value}{override_note}")
+    if out.verdict != effective_verdict.value:
         lines.append(f"- llm_original_verdict: {out.verdict}")
     lines.append(f"- total: {len(valid_cases)}")
     if has_real and real_result is not None:

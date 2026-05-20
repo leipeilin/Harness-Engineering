@@ -30,6 +30,7 @@ from harness.agents.base import AgentContext, BaseAgent
 from harness.agents.prompts import render
 from harness.contracts.hemcp import AgentResult, HEMessage
 from harness.contracts.loader import DEFAULT_REPO_ROOT, load_all
+from harness.contracts.states import AgentStatus
 from harness.llm import DebuggerOutput, call_llm
 
 logger = logging.getLogger("harness.agents.debugger")
@@ -80,7 +81,7 @@ class Debugger(BaseAgent):
         )
         art = self.write(ctx, "debug_report.md", report_md)
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=None,
             artifacts=[art],
             reason_chain=[
@@ -172,7 +173,7 @@ class Debugger(BaseAgent):
         ]
 
         return AgentResult(
-            status="ok",
+            status=AgentStatus.OK,
             verdict=None,
             artifacts=[art],
             reason_chain=reason_chain_out,

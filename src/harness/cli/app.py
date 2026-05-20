@@ -37,6 +37,7 @@ from harness.orchestrator import Orchestrator, OrchestratorError
 from harness.storage import repo
 from harness.storage.db import session_scope
 from harness.storage.models import LLMCall
+from harness.contracts.states import TaskStatus
 from harness.observability import setup_tracing, get_tracer, trace_span
 from sqlmodel import select
 
@@ -150,7 +151,7 @@ def task_submit(
     task = repo.get_task(task_id)
     if task is None:
         _die("TASK_NOT_FOUND", f"submit 后无法回读任务 {task_id}")
-    if task.status == "DONE":
+    if task.status == TaskStatus.DONE:
         console.print(f"[bold green]任务 {task_id} 已送达 G8_Deliver[/bold green]")
     else:
         _die("TASK_FAILED", f"任务 {task_id} 终态 = {task.status}（current_gate={task.current_gate}）")
@@ -406,10 +407,10 @@ def task_resume(task_id: str = typer.Argument(..., help="任务 ID")) -> None:
     task = repo.get_task(task_id)
     if task is None:
         _die("TASK_NOT_FOUND", f"任务 {task_id} 不存在")
-    if task.status == "DONE":
+    if task.status == TaskStatus.DONE:
         console.print(f"[dim]任务 {task_id} 已 DONE，无需 resume[/dim]")
         return
-    if task.status == "FAILED":
+    if task.status == TaskStatus.FAILED:
         _die(
             "TASK_TERMINATED",
             f"任务 {task_id} 已终止为 FAILED，无法 resume；请提交新任务",
@@ -426,7 +427,7 @@ def task_resume(task_id: str = typer.Argument(..., help="任务 ID")) -> None:
     task2 = repo.get_task(task_id)
     if task2 is None:
         _die("TASK_NOT_FOUND", f"resume 后无法回读任务 {task_id}")
-    if task2.status == "DONE":
+    if task2.status == TaskStatus.DONE:
         console.print(
             f"[bold green]任务 {task_id} 已送达 G8_Deliver[/bold green]"
         )

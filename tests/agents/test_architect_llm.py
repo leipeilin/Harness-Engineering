@@ -152,7 +152,8 @@ def test_architect_llm_happy_path(architect_ctx):
 
     result = agent.run(msg, ctx)
 
-    assert result.status == "ok"
+    # 人工磋商机制：Architect LLM 走通后返回 needs_review，等待用户审阅
+    assert result.status == "needs_review"
     assert result.verdict == "PASS"
     paths = {a.path for a in result.artifacts}
     assert paths == {"spec.md", "interfaces.yaml", "feasibility.md"}
@@ -206,7 +207,8 @@ def test_architect_llm_fail_dim_sets_fail_verdict(architect_ctx):
 
     result = agent.run(msg, ctx)
 
-    assert result.status == "ok"
+    # 人工磋商机制：Architect 仍返回 needs_review（等待审阅），verdict 反映 feasibility 结果
+    assert result.status == "needs_review"
     assert result.verdict == "FAIL"
     # 产物仍然落盘（给 reviewer 排查）
     assert (ctx.task_dir / "spec.md").exists()

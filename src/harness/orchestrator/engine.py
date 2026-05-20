@@ -42,6 +42,12 @@ from harness.contracts.hemcp import (
 )
 from harness.contracts.lint import run_lint
 from harness.contracts.loader import DEFAULT_REPO_ROOT, load_all
+from harness.contracts.states import (
+    AgentStatus,
+    SpecRevisionStatus,
+    TaskStatus,
+    Verdict,
+)
 from harness.llm.errors import BudgetExceededError
 from harness.storage import db as db_mod
 from harness.storage import repo
@@ -206,7 +212,7 @@ class Orchestrator:
         task = repo.get_task(task_id)
         if task is None:
             raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
-        if task.status != "CLARIFYING":
+        if task.status != TaskStatus.CLARIFYING:
             raise OrchestratorError(
                 "INVALID_STATE",
                 f"task {task_id} 当前状态为 {task.status}，不是 CLARIFYING",
@@ -233,7 +239,7 @@ class Orchestrator:
         task = repo.get_task(task_id)
         if task is None:
             raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
-        if task.status != "REVIEWING":
+        if task.status != TaskStatus.REVIEWING:
             raise OrchestratorError(
                 "INVALID_STATE",
                 f"task {task_id} 当前状态为 {task.status}，不是 REVIEWING",
@@ -249,7 +255,7 @@ class Orchestrator:
                 payload={"action": "approved"},
             )
             # 恢复为 RUNNING 并从 G2_Arch 的下游继续推进（即 G3_Gen）
-            repo.finalize_task(task_id, "RUNNING")
+            repo.finalize_task(task_id, TaskStatus.RUNNING)
             repo.update_task_gate(task_id, "G2_Arch")
             self._drive_from_next(task_id, "G2_Arch")
         else:
@@ -262,7 +268,7 @@ class Orchestrator:
                 payload={"feedback_length": len(feedback)},
             )
             # 恢复为 RUNNING 并重跑 G2_Arch（Architect 会读取 spec_feedback）
-            repo.finalize_task(task_id, "RUNNING")
+            repo.finalize_task(task_id, TaskStatus.RUNNING)
             repo.update_task_gate(task_id, "G2_Arch")
             self._drive_from(task_id, "G2_Arch")
 
@@ -309,9 +315,9 @@ class Orchestrator:
             # G8 已到但未 finalize（异常中断场景）——补一条 task_final 收尾
             repo.append_event(task_id, "gate_exit", gate="G8_Deliver")
             repo.append_event(
-                task_id, "task_final", gate="G8_Deliver", payload={"status": "DONE"}
+                task_id, "task_final", gate="G8_Deliver", payload={"status": TaskStatus.DONE.value}
             )
-            repo.finalize_task(task_id, "DONE")
+            repo.finalize_task(task_id, TaskStatus.DONE)
             return
         self._drive_from(task_id, current_gate)
 
@@ -488,8 +494,8 @@ class Orchestrator:
 
         # 流转到 G8_Deliver，标记完成
         repo.append_event(task_id, "gate_exit", gate="G8_Deliver")
-        repo.append_event(task_id, "task_final", gate="G8_Deliver", payload={"status": "DONE"})
-        repo.finalize_task(task_id, "DONE")
+        repo.append_event(task_id, "task_final", gate="G8_Deliver", payload={"status": TaskStatus.DONE.value})
+        repo.finalize_task(task_id, TaskStatus.DONE)
 
     # ── state_hash 连续相同检测（C 项）──────────────────────
     def _detect_stuck_state(self, task_id: str, agent_name: str, gate: str) -> bool:
@@ -628,7 +634,7 @@ class Orchestrator:
                 "metrics": result.metrics,
             },
         )
-        if result.status != "ok":
+        if result.status != AgentStatus.OK:
             return None
         return dict(result.metrics or {})
 
@@ -683,7 +689,7 @@ class Orchestrator:
         if agent_name == "Architect":
             try:
                 latest_rev = repo.get_latest_spec_revision(task_id)
-                if latest_rev and latest_rev.status == "revision_requested" and latest_rev.feedback:
+                if latest_rev and latest_rev.status == SpecRevisionStatus.REVISION_REQUESTED and latest_rev.feedback:
                     payload["spec_feedback"] = latest_rev.feedback
             except Exception as exc:  # pragma: no cover
                 logger.warning("注入 spec_feedback 失败：%s", exc)
@@ -784,7 +790,7 @@ class Orchestrator:
         )
 
         # —— needs_clarification：Planner 需要用户澄清，暂停流水线 ——
-        if result.status == "needs_clarification":
+        if result.status == AgentStatus.NEEDS_CLARIFICATION:
             questions_raw = ""
             # 从落盘的 clarification_request.json 读取问题列表
             try:
@@ -805,7 +811,7 @@ class Orchestrator:
             return RunOutcome(kind="clarifying", reason="NEEDS_CLARIFICATION")
 
         # —— needs_review：Architect 生成 spec 等待用户审阅，暂停流水线 ——
-        if result.status == "needs_review":
+        if result.status == AgentStatus.NEEDS_REVIEW:
             repo.set_task_reviewing(task_id)
             repo.append_event(
                 task_id,
@@ -819,14 +825,14 @@ class Orchestrator:
 
         # —— Phase 2g：区分 fatal vs approvable_fail ——
         # 批准类 Agent 的 verdict=FAIL → approvable_fail（可触发 Debugger）
-        if agent_name in APPROVAL_AGENTS and result.verdict == "FAIL":
+        if agent_name in APPROVAL_AGENTS and result.verdict == Verdict.FAIL:
             return RunOutcome(
                 kind="approvable_fail",
                 reason=f"VERDICT_FAIL:{agent_name}",
                 reason_chain=list(result.reason_chain or []),
             )
         # status='fail' → 视为 approvable_fail，仅当该 Gate 在可自愈白名单里
-        if result.status != "ok":
+        if result.status != AgentStatus.OK:
             if gate in DEBUGGER_ELIGIBLE_GATES:
                 return RunOutcome(
                     kind="approvable_fail",
@@ -872,9 +878,9 @@ class Orchestrator:
         repo.append_event(
             task_id,
             "task_final",
-            payload={"status": "FAILED", "reason": reason},
+            payload={"status": TaskStatus.FAILED.value, "reason": reason},
         )
-        repo.finalize_task(task_id, "FAILED")
+        repo.finalize_task(task_id, TaskStatus.FAILED)
         logger.error("任务 %s 终止: %s", task_id, reason)
 
 

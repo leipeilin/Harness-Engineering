@@ -30,6 +30,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from harness.contracts.states import LLMCallStatus
 from harness.llm.cache import NullCache, PromptCache, build_cache, make_cache_key
 from harness.llm.config import LLMConfig, load_llm_config, resolve_model_for_tier
 from harness.llm.cost import CostMeter, CostSnapshot, compute_usd
@@ -146,7 +147,7 @@ class LLMClient:
                     tokens_out=cached.tokens_out,
                     usd=0.0,
                     cache_hit=True,
-                    status="cache_hit",
+            status=LLMCallStatus.CACHE_HIT,
                     prompt_hash=cache_key,
                     duration_ms=0,
                 )
@@ -185,7 +186,7 @@ class LLMClient:
                 tokens_out=0,
                 usd=0.0,
                 cache_hit=False,
-                status="schema_invalid",
+            status=LLMCallStatus.SCHEMA_INVALID,
                 prompt_hash=cache_key,
                 duration_ms=duration_ms,
                 error=str(exc)[:500],
@@ -243,7 +244,7 @@ class LLMClient:
             tokens_out=tokens_out,
             usd=usd,
             cache_hit=False,
-            status="ok",
+            status=LLMCallStatus.OK,
             prompt_hash=cache_key,
             duration_ms=duration_ms,
         )

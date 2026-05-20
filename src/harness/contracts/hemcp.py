@@ -19,6 +19,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from harness.contracts.states import AgentStatus, Verdict
+
 logger = logging.getLogger("harness.hemcp")
 
 _HMAC_ENV_KEY = "HARNESS_HMAC_KEY"
@@ -39,8 +41,10 @@ AgentName = Literal[
     "Orchestrator",
 ]
 
-Verdict = Literal["PASS", "FAIL", "NEEDS_CHANGES"]
+# 历史保留：以下 Literal 类型别名仅用于向后兼容旧代码。
+# 新代码请直接使用 ``harness.contracts.states.AgentStatus`` / ``Verdict`` 枚举。
 Status = Literal["ok", "fail", "needs_clarification", "needs_review"]
+VerdictLiteral = Literal["PASS", "FAIL", "NEEDS_CHANGES"]
 
 
 # ─────────────────────────────────────────────────────────────
@@ -188,9 +192,14 @@ class AgentResult(BaseModel):
     """Agent 返回。对齐 02a §5.2。
 
     约束：若 ``blockers`` 非空，则 ``verdict`` 必须在 {FAIL, NEEDS_CHANGES} 中。
+
+    类型升级说明：``status`` / ``verdict`` 已从 ``Literal`` 升级为 ``StrEnum``。
+    pydantic 在反序列化时会自动把字符串校验为枚举成员，对历史 JSON 数据完全兼容；
+    但在代码里写 ``status="new_value"`` 会被立刻拒绝，从源头杜绝了
+    "声明值与使用值脱节" 的隐患。
     """
 
-    status: Status
+    status: AgentStatus
     verdict: Verdict | None = None
     artifacts: list[ArtifactRef] = Field(default_factory=list)
     blockers: list[Blocker] = Field(default_factory=list)
@@ -199,11 +208,11 @@ class AgentResult(BaseModel):
     errors: list[str] = Field(default_factory=list)
     next_hint: str | None = None
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", use_enum_values=False)
 
     @model_validator(mode="after")
     def _check_blockers_verdict(self) -> AgentResult:
-        if self.blockers and self.verdict not in ("FAIL", "NEEDS_CHANGES"):
+        if self.blockers and self.verdict not in (Verdict.FAIL, Verdict.NEEDS_CHANGES):
             raise ValueError(
                 "blockers 非空时 verdict 必须是 FAIL 或 NEEDS_CHANGES，"
                 f"实际 verdict={self.verdict!r}"
