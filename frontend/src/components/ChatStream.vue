@@ -84,6 +84,16 @@ function fmtTime(ts: number) {
   return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+/** 把内部 FailureCategory 转成面向用户的中文文案。 */
+function categoryDisplayName(cat: string): string {
+  switch (cat) {
+    case "TRANSIENT": return "临时故障，可立即重试";
+    case "EXHAUSTED": return "自动诊断已尽力，需要你介入";
+    case "FATAL": return "致命错误，无法重试";
+    default: return cat || "可重试失败";
+  }
+}
+
 const isEmpty = computed(() => !currentTask.value && messages.value.length === 0);
 </script>
 
@@ -223,27 +233,82 @@ const isEmpty = computed(() => !currentTask.value && messages.value.length === 0
           <!-- 可重试失败卡 -->
           <div
             v-else-if="m.card.type === 'recoverable'"
-            class="card border-orange-500/40 p-4 space-y-2"
+            class="card border-orange-500/40 p-4 space-y-3"
             data-testid="card-recoverable"
           >
-            <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-full bg-orange-500/15 grid place-items-center text-orange-500 text-xl">🔄</div>
-              <div class="flex-1">
-                <div class="font-semibold text-sm text-orange-500">任务在 {{ m.card.gate }} 失败但可重试</div>
+            <!-- 标题行 -->
+            <div class="flex items-start gap-3">
+              <div class="w-10 h-10 shrink-0 rounded-full bg-orange-500/15 grid place-items-center text-orange-500 text-xl">🔄</div>
+              <div class="flex-1 min-w-0">
+                <div class="font-semibold text-sm text-orange-500">
+                  <template v-if="m.card.summary?.business_stage">
+                    在「{{ m.card.summary.business_stage }}」阶段失败但可重试
+                  </template>
+                  <template v-else>
+                    任务在 {{ m.card.gate }} 失败但可重试
+                  </template>
+                </div>
                 <div class="text-xs text-[var(--text-3)] mt-0.5">
-                  类别：<span class="font-mono">{{ m.card.category }}</span>
+                  类别：<span class="font-medium">{{ categoryDisplayName(m.card.category) }}</span>
                   <span v-if="m.card.autoRetryAttempts > 0" class="ml-2">
                     · 系统已自动重试 {{ m.card.autoRetryAttempts }} 次后仍失败
                   </span>
                 </div>
               </div>
             </div>
-            <div class="text-xs text-[var(--text-2)] bg-[var(--surface-2)] rounded-md px-3 py-2 font-mono break-words">
-              {{ m.card.reason }}
-            </div>
-            <div class="text-[11px] text-[var(--text-3)]">
-              请在下方输入框补充提示后点击「重试」，或点击「放弃」终止任务。
-            </div>
+
+            <!-- 摘要存在时显示分块结构；否则降级到旧版单 reason -->
+            <template v-if="m.card.summary && (m.card.summary.agent_reason || m.card.summary.debugger_root_cause)">
+              <!-- 失败原因 -->
+              <div v-if="m.card.summary.agent_reason" class="space-y-1">
+                <div class="text-[11px] font-medium text-[var(--text-3)] uppercase tracking-wider">
+                  ⚠ 失败原因（{{ m.card.summary.failed_agent || "Reviewer" }} 判定 {{ m.card.summary.agent_verdict || "FAIL" }}）
+                </div>
+                <div class="text-xs text-[var(--text-2)] bg-[var(--surface-2)] rounded-md px-3 py-2 whitespace-pre-wrap break-words">{{ m.card.summary.agent_reason }}</div>
+              </div>
+
+              <!-- 自动诊断结论 -->
+              <div v-if="m.card.summary.debugger_root_cause" class="space-y-1">
+                <div class="text-[11px] font-medium text-[var(--text-3)] uppercase tracking-wider">
+                  🔍 自动诊断结论（Debugger）
+                </div>
+                <div class="text-xs text-[var(--text-2)] bg-[var(--surface-2)] rounded-md px-3 py-2 whitespace-pre-wrap break-words">{{ m.card.summary.debugger_root_cause }}</div>
+              </div>
+
+              <!-- 修复建议 -->
+              <div v-if="m.card.summary.debugger_suggestion" class="space-y-1">
+                <div class="text-[11px] font-medium text-[var(--text-3)] uppercase tracking-wider">
+                  💡 系统建议的修复方向
+                </div>
+                <div class="text-xs text-[var(--text-2)] bg-emerald-500/5 border border-emerald-500/20 rounded-md px-3 py-2 whitespace-pre-wrap break-words">{{ m.card.summary.debugger_suggestion }}</div>
+              </div>
+
+              <!-- 操作引导 -->
+              <div class="text-[11px] text-[var(--text-3)] pt-1 border-t border-[var(--border-1)]">
+                请在下方输入框补充你的判断或额外提示后点击「重试」，或点「放弃」终止任务。
+              </div>
+
+              <!-- 折叠的技术细节 -->
+              <details class="text-[11px] text-[var(--text-3)]">
+                <summary class="cursor-pointer select-none hover:text-[var(--text-2)] transition-colors">
+                  ▸ 查看技术细节（开发者用）
+                </summary>
+                <div class="mt-2 space-y-1 font-mono bg-[var(--surface-2)] rounded-md px-3 py-2 break-words">
+                  <div>reason: <span class="text-[var(--text-2)]">{{ m.card.reason }}</span></div>
+                  <div>category: <span class="text-[var(--text-2)]">{{ m.card.category }}</span></div>
+                  <div v-if="m.card.summary.failed_gate">failed_gate: <span class="text-[var(--text-2)]">{{ m.card.summary.failed_gate }}</span></div>
+                  <div v-if="m.card.summary.failed_agent">failed_agent: <span class="text-[var(--text-2)]">{{ m.card.summary.failed_agent }}</span></div>
+                </div>
+              </details>
+            </template>
+
+            <!-- 降级：旧任务/缺失 summary 时的简化展示 -->
+            <template v-else>
+              <div class="text-xs text-[var(--text-2)] bg-[var(--surface-2)] rounded-md px-3 py-2 font-mono break-words">{{ m.card.reason }}</div>
+              <div class="text-[11px] text-[var(--text-3)]">
+                请在下方输入框补充提示后点击「重试」，或点击「放弃」终止任务。
+              </div>
+            </template>
           </div>
         </div>
       </template>

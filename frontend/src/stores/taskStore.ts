@@ -229,6 +229,7 @@ export const useTaskStore = defineStore("task", () => {
           category: (t.failure_category as FailureCategory) || "TRANSIENT",
           gate: t.current_gate,
           autoRetryAttempts: t.auto_retry_attempts || 0,
+          summary: t.failure_summary || null,
         },
       });
     }
@@ -269,6 +270,7 @@ export const useTaskStore = defineStore("task", () => {
           category: (t.failure_category as FailureCategory) || "TRANSIENT",
           gate: t.current_gate,
           autoRetryAttempts: t.auto_retry_attempts || 0,
+          summary: t.failure_summary || null,
         };
       case "DONE":
       case "FAILED":

@@ -13,6 +13,18 @@ export type TaskStatus =
 
 export type FailureCategory = "TRANSIENT" | "EXHAUSTED" | "FATAL";
 
+// Phase 2i：面向用户的失败摘要（后端 _build_failure_summary 产出）
+export interface FailureSummary {
+  user_message?: string;
+  failed_gate?: string;
+  failed_agent?: string;
+  business_stage?: string;
+  agent_verdict?: string;
+  agent_reason?: string;
+  debugger_root_cause?: string;
+  debugger_suggestion?: string;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -30,6 +42,8 @@ export interface Task {
   failure_category?: FailureCategory | null;
   is_recoverable?: boolean;
   auto_retry_attempts?: number;
+  // Phase 2i：面向用户的聚合摘要
+  failure_summary?: FailureSummary | null;
 }
 
 export interface TaskEvent {
@@ -149,6 +163,7 @@ export interface CardMessage extends BaseMessage {
         category: FailureCategory;
         gate: string;
         autoRetryAttempts: number;
+        summary?: FailureSummary | null;
       }
     | { type: "gate_progress"; gate: string; status: "started" | "completed" };
 }
@@ -167,5 +182,6 @@ export type ComposerMode =
       category: FailureCategory;
       gate: string;
       autoRetryAttempts: number;
+      summary?: FailureSummary | null;
     }
   | { kind: "terminal"; taskId: string; status: "DONE" | "FAILED" }; // 终态

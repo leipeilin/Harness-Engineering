@@ -70,8 +70,8 @@ const isRecoverable = computed(() => composerMode.value.kind === "recoverable");
 const categoryLabel = computed(() => {
   if (composerMode.value.kind !== "recoverable") return "";
   switch (composerMode.value.category) {
-    case "TRANSIENT": return "瞬时性失败（可重试）";
-    case "EXHAUSTED": return "配额耗尽（仍可手动重试）";
+    case "TRANSIENT": return "临时故障，可立即重试";
+    case "EXHAUSTED": return "自动诊断已尽力，需要你介入";
     default: return "可重试失败";
   }
 });
