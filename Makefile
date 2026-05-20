@@ -85,12 +85,14 @@ web: bootstrap
 		$(MAKE) web-build; \
 	fi
 	$(PYTHON) -m uvicorn web.server:app --host 0.0.0.0 --port 8080 --reload \
-		--reload-exclude 'artifacts/**' \
-		--reload-exclude 'var/**' \
-		--reload-exclude 'tmp/**' \
-		--reload-exclude 'test_output/**' \
-		--reload-exclude 'frontend/**' \
-		--reload-exclude 'web/static/**'
+		--reload-dir src \
+		--reload-dir web \
+		--reload-exclude '$(CURDIR)/artifacts' \
+		--reload-exclude '$(CURDIR)/var' \
+		--reload-exclude '$(CURDIR)/tmp' \
+		--reload-exclude '$(CURDIR)/test_output' \
+		--reload-exclude '$(CURDIR)/frontend' \
+		--reload-exclude '$(CURDIR)/web/static'
 
 web-test:
 	$(PYTHON) -m pytest web/tests/ -v --tb=short
