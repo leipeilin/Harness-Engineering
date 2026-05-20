@@ -289,3 +289,34 @@ def test_generator_llm_fallback_to_stub_on_error(generator_ctx, monkeypatch):
     assert result.status == "ok"
     assert (ctx.task_dir / f"src/{ctx.task_id}_hello.py").exists()
     assert (ctx.task_dir / "CHANGES.md").exists()
+
+
+def test_collect_existing_files_categorizes_correctly(generator_ctx):
+    """B2 修复：_collect_existing_files 应正确分类 upstream/src/other。"""
+    from harness.agents.generator import Generator
+
+    agent, ctx, _msg = generator_ctx
+
+    # generator_ctx 已经创建了 spec.md / interfaces.yaml
+    # 再造点假数据：src/ 下两个文件 + 一个 other 类
+    (ctx.task_dir / "src").mkdir(exist_ok=True)
+    (ctx.task_dir / "src" / "backend").mkdir(exist_ok=True)
+    (ctx.task_dir / "src" / "backend" / "app.py").write_text("# app", "utf-8")
+    (ctx.task_dir / "src" / "frontend.ts").write_text("// front", "utf-8")
+    (ctx.task_dir / "review_report.md").write_text("# review", "utf-8")
+
+    files = Generator._collect_existing_files(ctx)
+    paths_by_cat = {}
+    for f in files:
+        paths_by_cat.setdefault(f["category"], set()).add(f["path"])
+
+    # upstream 必须包含 spec.md 和 interfaces.yaml
+    assert "spec.md" in paths_by_cat.get("upstream", set())
+    assert "interfaces.yaml" in paths_by_cat.get("upstream", set())
+    # src 必须包含两个子文件
+    assert "src/backend/app.py" in paths_by_cat.get("src", set())
+    assert "src/frontend.ts" in paths_by_cat.get("src", set())
+    # other 包含 review_report.md
+    assert "review_report.md" in paths_by_cat.get("other", set())
+    # 每个条目都有 size 字段
+    assert all("size" in f and isinstance(f["size"], int) for f in files)

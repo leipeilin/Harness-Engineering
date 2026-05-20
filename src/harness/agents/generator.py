@@ -90,6 +90,10 @@ class Generator(BaseAgent):
             debug_feedback_raw if isinstance(debug_feedback_raw, dict) else None
         )
 
+        # B2 修复：把当前工作区的现有文件清单（仅路径与大小）告知 LLM，
+        # 让其在 rewind 重生成时知道需要覆盖哪些旧文件，而不是新建副本。
+        existing_files = self._collect_existing_files(ctx)
+
         user_prompt = render(
             "generator",
             task_id=ctx.task_id,
@@ -99,6 +103,7 @@ class Generator(BaseAgent):
             write_scope=write_scope,
             acceptance_criteria=acceptance_criteria,
             debug_feedback=debug_feedback,
+            existing_files=existing_files,
         )
 
         tier = (self.contract.get("model_tier") or "medium").strip() or "medium"
@@ -199,6 +204,47 @@ class Generator(BaseAgent):
             return json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             return None
+
+    @staticmethod
+    def _collect_existing_files(ctx: AgentContext) -> list[dict]:
+        """B2 修复：收集 ``artifacts/<task_id>/`` 下已存在的文件清单。
+
+        仅返回路径和大小（字节），**不包含文件内容**，避免 prompt 爆炸。
+        分类：``upstream`` = 上游契约（spec.md/interfaces.yaml/taskcard.json），
+        ``src`` = 已有源码（rewind 后通常被 B1 清空），``other`` = 其它产物。
+
+        排除：内部状态文件（spec_revisions/）、Debugger 报告、临时目录。
+        """
+        task_dir = ctx.task_dir
+        if not task_dir.exists():
+            return []
+
+        # 排除目录前缀
+        skip_prefixes = ("spec_revisions/", "tests/", "build_report.json")
+        upstream_names = {"spec.md", "interfaces.yaml", "taskcard.json", "requirement.txt"}
+
+        out: list[dict] = []
+        for path in sorted(task_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            try:
+                rel = path.relative_to(task_dir).as_posix()
+            except ValueError:
+                continue
+            if any(rel.startswith(p) for p in skip_prefixes):
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            if rel in upstream_names:
+                category = "upstream"
+            elif rel.startswith("src/"):
+                category = "src"
+            else:
+                category = "other"
+            out.append({"path": rel, "size": size, "category": category})
+        return out
 
 
 # ── 模块级工具 ────────────────────────────────────────────
