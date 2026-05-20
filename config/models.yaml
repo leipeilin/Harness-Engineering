@@ -79,6 +79,9 @@ fallback_mode:
 #   FATAL      —— 不可重试：schema_invalid、未知 Agent、死循环、非法 rewind 边
 # 任意分类失败若被判定可恢复，会落入 RECOVERABLE_FAILED 而非 FAILED；FATAL 永远直接 FAILED。
 recovery:
+  # 每个 Gate 最多允许 Debugger 自愈回退重跑的次数（rewind 上限）
+  # env: HARNESS_MAX_REWIND_PER_GATE=N 可临时覆盖（用于调试）
+  max_rewind_per_gate: 3
   # 自动重试：在 _drive_from 主循环内立即重试，不阻塞 web 请求线程超过 N 秒
   auto_retry:
     enabled: true                    # env: HARNESS_AUTO_RETRY=on/off 覆盖

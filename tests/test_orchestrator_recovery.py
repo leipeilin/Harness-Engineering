@@ -164,6 +164,28 @@ class TestRecoveryConfig:
         assert cfg.should_auto_retry(FailureCategory.EXHAUSTED) is False
         assert cfg.should_auto_retry(FailureCategory.FATAL) is False
 
+    def test_max_rewind_per_gate_default_from_yaml(self, monkeypatch):
+        """yaml 中 recovery.max_rewind_per_gate 默认值能被加载。"""
+        monkeypatch.delenv("HARNESS_MAX_REWIND_PER_GATE", raising=False)
+        reset_recovery_config()
+        cfg = load_recovery_config(force=True)
+        # yaml 现在默认配置为 3
+        assert cfg.max_rewind_per_gate == 3
+
+    def test_max_rewind_per_gate_env_override(self, monkeypatch):
+        """env HARNESS_MAX_REWIND_PER_GATE 能覆盖 yaml 值。"""
+        monkeypatch.setenv("HARNESS_MAX_REWIND_PER_GATE", "5")
+        reset_recovery_config()
+        cfg = load_recovery_config(force=True)
+        assert cfg.max_rewind_per_gate == 5
+
+    def test_max_rewind_per_gate_env_invalid_falls_back(self, monkeypatch):
+        """env 给非数值时回退到 yaml 默认值。"""
+        monkeypatch.setenv("HARNESS_MAX_REWIND_PER_GATE", "not-a-number")
+        reset_recovery_config()
+        cfg = load_recovery_config(force=True)
+        assert cfg.max_rewind_per_gate == 3
+
     def test_should_pause_for_manual(self):
         cfg = RecoveryConfig(
             auto_retry=AutoRetryConfig(),

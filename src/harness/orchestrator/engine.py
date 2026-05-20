@@ -72,8 +72,11 @@ REVIEW_AGENTS = {"Architect"}
 # Phase 2g：允许触发 Debugger 旁路的 Gate（仅代码层失败值得 rewind）
 DEBUGGER_ELIGIBLE_GATES = {"G4_LintBuild", "G5_Review", "G6_Security", "G7_Test"}
 
-# 每个 Gate 最多被 rewind 回来重跑的次数（方案 P）
-MAX_REWIND_PER_GATE = 1
+# 每个 Gate 最多被 rewind 回来重跑的次数（方案 P）。
+# **注意**：这是 fallback 默认值；实际生效的取值优先来自
+# ``config/models.yaml`` 的 ``recovery.max_rewind_per_gate``，
+# 也可通过 env ``HARNESS_MAX_REWIND_PER_GATE`` 临时覆盖。
+MAX_REWIND_PER_GATE = 3
 
 # C 项：同一 (agent, gate) 的 agent_end state_hash 连续相同达该阈值 → 判定死循环
 LOOP_THRESHOLD = 3
@@ -684,10 +687,15 @@ class Orchestrator:
                 return
 
             attempts = rewind_counts.get(next_gate, 0)
-            if attempts >= MAX_REWIND_PER_GATE:
+            # 优先读取 recovery 配置中的 max_rewind_per_gate；没配则回退到模块默认常量
+            try:
+                rewind_limit = load_recovery_config().max_rewind_per_gate
+            except Exception:  # pragma: no cover - 防御：配置异常时仍能终止
+                rewind_limit = MAX_REWIND_PER_GATE
+            if attempts >= rewind_limit:
                 self._fail(
                     task_id,
-                    f"REWIND_EXHAUSTED:{next_gate} attempts={attempts} limit={MAX_REWIND_PER_GATE}",
+                    f"REWIND_EXHAUSTED:{next_gate} attempts={attempts} limit={rewind_limit}",
                 )
                 return
             rewind_counts[next_gate] = attempts + 1

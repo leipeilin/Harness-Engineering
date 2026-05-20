@@ -122,6 +122,8 @@ class RecoveryConfig:
     manual_intervention: ManualInterventionConfig = field(
         default_factory=ManualInterventionConfig
     )
+    # 每个 Gate 最多允许 Debugger 自愈回退重跑的次数（包含按业务需要从 1 调高到 3）
+    max_rewind_per_gate: int = 3
 
     def should_auto_retry(self, cat: FailureCategory) -> bool:
         return self.auto_retry.covers(cat)
@@ -199,7 +201,18 @@ def load_recovery_config(
         ),
         feedback_max_chars=int(manual_raw.get("feedback_max_chars", 8000)),
     )
-    cfg = RecoveryConfig(auto_retry=auto, manual_intervention=manual)
+    # max_rewind_per_gate：优先取 yaml 中的 recovery.max_rewind_per_gate，默认 3
+    try:
+        max_rewind = int(raw.get("max_rewind_per_gate", 3))
+    except (TypeError, ValueError):
+        max_rewind = 3
+    if max_rewind < 0:
+        max_rewind = 0
+    cfg = RecoveryConfig(
+        auto_retry=auto,
+        manual_intervention=manual,
+        max_rewind_per_gate=max_rewind,
+    )
     _cached = cfg
     return _refresh_env_overrides(cfg)
 
@@ -208,7 +221,17 @@ def _refresh_env_overrides(cfg: RecoveryConfig) -> RecoveryConfig:
     """每次取用时套用 env 覆盖，便于运行期临时关停。"""
     auto_env = _bool_env_override("HARNESS_AUTO_RETRY")
     manual_env = _bool_env_override("HARNESS_MANUAL_RETRY")
-    if auto_env is None and manual_env is None:
+    # max_rewind_per_gate 可被 env 覆盖，便于调试
+    rewind_override = os.environ.get("HARNESS_MAX_REWIND_PER_GATE", "").strip()
+    rewind_value: int | None = None
+    if rewind_override:
+        try:
+            v = int(rewind_override)
+            if v >= 0:
+                rewind_value = v
+        except ValueError:
+            rewind_value = None
+    if auto_env is None and manual_env is None and rewind_value is None:
         return cfg
     return RecoveryConfig(
         auto_retry=AutoRetryConfig(
@@ -221,6 +244,9 @@ def _refresh_env_overrides(cfg: RecoveryConfig) -> RecoveryConfig:
             enabled=manual_env if manual_env is not None else cfg.manual_intervention.enabled,
             eligible=cfg.manual_intervention.eligible,
             feedback_max_chars=cfg.manual_intervention.feedback_max_chars,
+        ),
+        max_rewind_per_gate=(
+            rewind_value if rewind_value is not None else cfg.max_rewind_per_gate
         ),
     )
 
