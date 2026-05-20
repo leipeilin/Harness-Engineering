@@ -219,6 +219,32 @@ const isEmpty = computed(() => !currentTask.value && messages.value.length === 0
               <div class="text-xs text-[var(--text-3)] mt-0.5">{{ m.card.message }}</div>
             </div>
           </div>
+
+          <!-- 可重试失败卡 -->
+          <div
+            v-else-if="m.card.type === 'recoverable'"
+            class="card border-orange-500/40 p-4 space-y-2"
+            data-testid="card-recoverable"
+          >
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-full bg-orange-500/15 grid place-items-center text-orange-500 text-xl">🔄</div>
+              <div class="flex-1">
+                <div class="font-semibold text-sm text-orange-500">任务在 {{ m.card.gate }} 失败但可重试</div>
+                <div class="text-xs text-[var(--text-3)] mt-0.5">
+                  类别：<span class="font-mono">{{ m.card.category }}</span>
+                  <span v-if="m.card.autoRetryAttempts > 0" class="ml-2">
+                    · 系统已自动重试 {{ m.card.autoRetryAttempts }} 次后仍失败
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div class="text-xs text-[var(--text-2)] bg-[var(--surface-2)] rounded-md px-3 py-2 font-mono break-words">
+              {{ m.card.reason }}
+            </div>
+            <div class="text-[11px] text-[var(--text-3)]">
+              请在下方输入框补充提示后点击「重试」，或点击「放弃」终止任务。
+            </div>
+          </div>
         </div>
       </template>
     </div>

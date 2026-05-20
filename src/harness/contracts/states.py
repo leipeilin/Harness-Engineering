@@ -64,14 +64,19 @@ class TaskStatus(StrEnum):
     """任务级状态。
 
     流转规则见 :data:`ALLOWED_TASK_TRANSITIONS`。
+
+    ``RECOVERABLE_FAILED``：可恢复失败态（Phase 2h 引入）。当失败原因被分类为
+    TRANSIENT/EXHAUSTED 且配置允许人工干预时，任务会停在该状态，等待用户决策
+    （重试 → RUNNING；放弃 → FAILED）。它不是终态，但也不是 PAUSED，区别在于
+    PAUSED 是 Agent 主动让出，RECOVERABLE_FAILED 是异常导致的让出。
     """
 
     RUNNING = "RUNNING"
     CLARIFYING = "CLARIFYING"  # 等待用户澄清答复
     REVIEWING = "REVIEWING"  # 等待用户审阅 spec
+    RECOVERABLE_FAILED = "RECOVERABLE_FAILED"  # 失败但可重试，等待用户决策
     DONE = "DONE"
     FAILED = "FAILED"
-
 
 # 终态：进入后不可再变更
 TERMINAL_TASK_STATUSES: frozenset[TaskStatus] = frozenset({
@@ -79,10 +84,15 @@ TERMINAL_TASK_STATUSES: frozenset[TaskStatus] = frozenset({
     TaskStatus.FAILED,
 })
 
-# 暂停态：等待用户介入
+# 暂停态：等待用户介入（Agent 主动让出）
 PAUSED_TASK_STATUSES: frozenset[TaskStatus] = frozenset({
     TaskStatus.CLARIFYING,
     TaskStatus.REVIEWING,
+})
+
+# 可重试态：异常导致的让出，仍可继续推进
+RETRYABLE_TASK_STATUSES: frozenset[TaskStatus] = frozenset({
+    TaskStatus.RECOVERABLE_FAILED,
 })
 
 # 任务状态机：from -> {允许进入的 to}
@@ -91,6 +101,7 @@ ALLOWED_TASK_TRANSITIONS: dict[TaskStatus, frozenset[TaskStatus]] = {
         TaskStatus.RUNNING,  # 同状态写入幂等（current_gate 推进时会触发）
         TaskStatus.CLARIFYING,
         TaskStatus.REVIEWING,
+        TaskStatus.RECOVERABLE_FAILED,
         TaskStatus.DONE,
         TaskStatus.FAILED,
     }),
@@ -103,6 +114,11 @@ ALLOWED_TASK_TRANSITIONS: dict[TaskStatus, frozenset[TaskStatus]] = {
         TaskStatus.REVIEWING,
         TaskStatus.RUNNING,
         TaskStatus.FAILED,
+    }),
+    TaskStatus.RECOVERABLE_FAILED: frozenset({
+        TaskStatus.RECOVERABLE_FAILED,  # 幂等
+        TaskStatus.RUNNING,              # 用户重试
+        TaskStatus.FAILED,               # 用户放弃 / 自动重试耗尽
     }),
     TaskStatus.DONE: frozenset(),  # 终态
     TaskStatus.FAILED: frozenset(),  # 终态
@@ -176,6 +192,7 @@ __all__ = [
     "TaskStatus",
     "TERMINAL_TASK_STATUSES",
     "PAUSED_TASK_STATUSES",
+    "RETRYABLE_TASK_STATUSES",
     "ALLOWED_TASK_TRANSITIONS",
     "IllegalTaskTransition",
     "assert_task_transition",

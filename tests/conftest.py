@@ -22,3 +22,9 @@ os.environ.setdefault("HARNESS_LLM_AGENT_OBSERVER", "off")
 # 以保证 orchestrator 路由集成测试能跑通全链路。
 # 生产环境不设置此变量，Stub 会返回 FAIL 阻断流水线，防止低质量产物通过。
 os.environ.setdefault("HARNESS_STUB_PASS", "on")
+
+# Phase 2h（失败恢复）：测试默认关闭"自动重试 + 人工干预"两个开关，
+# 让所有失败回归到经典 FAILED 行为，使现有测试断言保持稳定。
+# test_orchestrator_recovery.py 中的用例会按需 monkeypatch 重新打开。
+os.environ.setdefault("HARNESS_AUTO_RETRY", "off")
+os.environ.setdefault("HARNESS_MANUAL_RETRY", "off")

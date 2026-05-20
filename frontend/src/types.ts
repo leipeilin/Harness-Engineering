@@ -6,9 +6,12 @@ export type TaskStatus =
   | "RUNNING"
   | "CLARIFYING"
   | "REVIEWING"
+  | "RECOVERABLE_FAILED"
   | "DONE"
   | "FAILED"
   | string; // 兜底兼容未知后端状态
+
+export type FailureCategory = "TRANSIENT" | "EXHAUSTED" | "FATAL";
 
 export interface Task {
   id: string;
@@ -22,6 +25,11 @@ export interface Task {
   requirement?: string;
   clarification_answer?: string | null;
   clarification_questions?: string[] | null;
+  // Phase 2h：失败信息（仅在 FAILED / RECOVERABLE_FAILED 状态时填充）
+  failure_reason?: string | null;
+  failure_category?: FailureCategory | null;
+  is_recoverable?: boolean;
+  auto_retry_attempts?: number;
 }
 
 export interface TaskEvent {
@@ -135,6 +143,13 @@ export interface CardMessage extends BaseMessage {
     | { type: "spec_review"; revision: SpecRevision }
     | { type: "done"; taskId: string }
     | { type: "failed"; message: string }
+    | {
+        type: "recoverable";
+        reason: string;
+        category: FailureCategory;
+        gate: string;
+        autoRetryAttempts: number;
+      }
     | { type: "gate_progress"; gate: string; status: "started" | "completed" };
 }
 export type ChatMessage = TextMessage | CardMessage;
@@ -145,4 +160,12 @@ export type ComposerMode =
   | { kind: "clarifying"; taskId: string }
   | { kind: "reviewing"; taskId: string; revision: SpecRevision }
   | { kind: "running"; taskId: string }   // 任务在跑，禁用
+  | {
+      kind: "recoverable";              // 可重试失败：输入可选反馈，点击重试/放弃
+      taskId: string;
+      reason: string;
+      category: FailureCategory;
+      gate: string;
+      autoRetryAttempts: number;
+    }
   | { kind: "terminal"; taskId: string; status: "DONE" | "FAILED" }; // 终态

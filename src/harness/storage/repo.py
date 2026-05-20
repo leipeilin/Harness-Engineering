@@ -122,6 +122,19 @@ def set_clarification_answer(task_id: str, answer: str) -> None:
         _transition_task_status(s, task, TaskStatus.RUNNING)
 
 
+def set_task_running_for_retry(task_id: str) -> None:
+    """将任务从 RECOVERABLE_FAILED 切回 RUNNING（人工重试入口）。
+
+    校验由 :func:`assert_task_transition` 完成；非 RECOVERABLE_FAILED 状态将抛
+    :class:`IllegalTaskTransition`，由调用方转 409。
+    """
+    with session_scope() as s:
+        task = s.get(Task, task_id)
+        if task is None:
+            raise ValueError(f"TASK_NOT_FOUND: {task_id}")
+        _transition_task_status(s, task, TaskStatus.RUNNING)
+
+
 # ─────────────────────────────────────────────────────────────
 # Events
 # ─────────────────────────────────────────────────────────────

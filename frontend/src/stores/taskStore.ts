@@ -4,6 +4,7 @@ import { api, subscribeTaskStream, type SSESubscription } from "@/api";
 import type {
   ChatMessage,
   ComposerMode,
+  FailureCategory,
   GlobalStats,
   SpecRevision,
   Task,
@@ -62,6 +63,7 @@ export const useTaskStore = defineStore("task", () => {
   const submitting = ref(false);
   const respondingClarify = ref(false);
   const respondingReview = ref(false);
+  const respondingRetry = ref(false);
   const loadingTask = ref(false);
   const lastError = ref<string | null>(null);
 
@@ -208,7 +210,26 @@ export const useTaskStore = defineStore("task", () => {
         id: `failed-${t.id}`,
         role: "card",
         ts: Date.parse(t.updated_at) || Date.now(),
-        card: { type: "failed", message: `任务失败（${t.current_gate}）` },
+        card: {
+          type: "failed",
+          message: t.failure_reason
+            ? `任务失败（${t.current_gate}）：${t.failure_reason}`
+            : `任务失败（${t.current_gate}）`,
+        },
+      });
+    }
+    if (t.status === "RECOVERABLE_FAILED") {
+      out.push({
+        id: `recoverable-${t.id}-${t.updated_at}`,
+        role: "card",
+        ts: Date.parse(t.updated_at) || Date.now(),
+        card: {
+          type: "recoverable",
+          reason: t.failure_reason || "任务在当前阶段失败，但可重试",
+          category: (t.failure_category as FailureCategory) || "TRANSIENT",
+          gate: t.current_gate,
+          autoRetryAttempts: t.auto_retry_attempts || 0,
+        },
       });
     }
 
@@ -240,6 +261,15 @@ export const useTaskStore = defineStore("task", () => {
         return currentRevision.value
           ? { kind: "reviewing", taskId: t.id, revision: currentRevision.value }
           : { kind: "running", taskId: t.id }; // spec 还没回来，先禁用
+      case "RECOVERABLE_FAILED":
+        return {
+          kind: "recoverable",
+          taskId: t.id,
+          reason: t.failure_reason || "任务在当前阶段失败，但可重试",
+          category: (t.failure_category as FailureCategory) || "TRANSIENT",
+          gate: t.current_gate,
+          autoRetryAttempts: t.auto_retry_attempts || 0,
+        };
       case "DONE":
       case "FAILED":
         return { kind: "terminal", taskId: t.id, status: t.status as "DONE" | "FAILED" };
@@ -446,6 +476,51 @@ export const useTaskStore = defineStore("task", () => {
   }
 
   /**
+   * 从 RECOVERABLE_FAILED 重试当前任务。
+   *
+   * 幂等保护：
+   * - 状态预检 + respondingRetry 双重锁，防止连点
+   * - 后端返回 409 时如实上报，不为了 UI “企靈”而吃掉错误
+   *
+   * 反馈参数可选，会作为 debug_decision 事件注入下次运行的 prompt。
+   */
+  async function retryTask(feedback: string = ""): Promise<boolean> {
+    const t = currentTask.value;
+    if (!t || t.status !== "RECOVERABLE_FAILED") return false;
+    if (respondingRetry.value) return false;
+    respondingRetry.value = true;
+    lastError.value = null;
+    try {
+      await api.retryRecoverable(t.id, feedback);
+      await refreshCurrentTask();
+      return true;
+    } catch (e: any) {
+      lastError.value = e?.detail || e?.message || String(e);
+      return false;
+    } finally {
+      respondingRetry.value = false;
+    }
+  }
+
+  async function abandonTask(): Promise<boolean> {
+    const t = currentTask.value;
+    if (!t || t.status !== "RECOVERABLE_FAILED") return false;
+    if (respondingRetry.value) return false;
+    respondingRetry.value = true;
+    lastError.value = null;
+    try {
+      await api.abandonRecoverable(t.id);
+      await refreshCurrentTask();
+      return true;
+    } catch (e: any) {
+      lastError.value = e?.detail || e?.message || String(e);
+      return false;
+    } finally {
+      respondingRetry.value = false;
+    }
+  }
+
+  /**
    * 刷新当前任务的核心字段。
    * - 默认不重拉 spec（如果状态/版本未变化，spec 也不会有意义变化）
    * - forceSpec=true 时强制拉取（用户主动操作 / G2 退出 / 进入 REVIEWING）
@@ -579,6 +654,7 @@ export const useTaskStore = defineStore("task", () => {
     submitting,
     respondingClarify,
     respondingReview,
+    respondingRetry,
     loadingTask,
     lastError,
     // derived
@@ -591,6 +667,8 @@ export const useTaskStore = defineStore("task", () => {
     submitClarification,
     submitSpecFeedback,
     approveSpec,
+    retryTask,
+    abandonTask,
     refreshCurrentTask,
     viewRevision,
     newSession,

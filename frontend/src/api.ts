@@ -91,6 +91,20 @@ export const api = {
     http<{ message: string; status: string }>(`/api/tasks/${taskId}/spec/approve`, {
       method: "POST",
     }),
+
+  // Phase 2h：失败恢复
+  retryRecoverable: (taskId: string, feedback: string = "") =>
+    http<{ message: string; status: string; from_gate?: string }>(
+      `/api/tasks/${taskId}/retry`,
+      {
+        method: "POST",
+        body: JSON.stringify({ feedback }),
+      },
+    ),
+  abandonRecoverable: (taskId: string) =>
+    http<{ message: string; status: string }>(`/api/tasks/${taskId}/abandon`, {
+      method: "POST",
+    }),
 };
 
 // ─────────────── SSE 客户端（带自动重连 + 取消） ───────────────

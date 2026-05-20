@@ -89,6 +89,10 @@ class ClarifyRequest(BaseModel):
     answer: str
 
 
+class RetryRequest(BaseModel):
+    feedback: str = ""  # 可选：用户补充反馈，注入下次运行
+
+
 class TaskResponse(BaseModel):
     id: str
     title: str
@@ -101,6 +105,11 @@ class TaskResponse(BaseModel):
     requirement: str = ""  # 用户原始需求
     clarification_answer: str | None = None  # 用户提交的澄清答复
     clarification_questions: list[str] | None = None  # CLARIFYING 状态时非空
+    # Phase 2h：失败信息（仅在 FAILED / RECOVERABLE_FAILED 状态时填充）
+    failure_reason: str | None = None
+    failure_category: str | None = None  # TRANSIENT | EXHAUSTED | FATAL
+    is_recoverable: bool = False  # status == RECOVERABLE_FAILED 时为 true
+    auto_retry_attempts: int = 0  # 已发生的自动重试次数
 
 
 class EventResponse(BaseModel):
@@ -141,6 +150,33 @@ def _fmt_dt(dt: datetime | None) -> str:
     return dt.isoformat(timespec="seconds")
 
 
+def _extract_failure_info(task_id: str) -> tuple[str | None, str | None, int]:
+    """从任务事件中抽取最近一次失败原因、分类与自动重试次数。
+
+    返回 (failure_reason, failure_category, auto_retry_attempts)。仅供剧本中
+    FAILED / RECOVERABLE_FAILED 状态时使用；RUNNING/DONE 状态也可能查到
+    历史事件，但调用方可选择是否读取。
+    """
+    failure_reason: str | None = None
+    failure_category: str | None = None
+    retry_attempts = 0
+    try:
+        events = repo.list_events(task_id)
+    except Exception:
+        return failure_reason, failure_category, retry_attempts
+    # 倒序扫描，取最后一条 task_final
+    for ev in reversed(events):
+        if ev.kind == "task_final" and isinstance(ev.payload, dict):
+            failure_reason = ev.payload.get("reason")
+            failure_category = ev.payload.get("category")
+            break
+    # 累加自动重试计数
+    for ev in events:
+        if ev.kind == "auto_retry_scheduled":
+            retry_attempts += 1
+    return failure_reason, failure_category, retry_attempts
+
+
 def _task_to_resp(t) -> TaskResponse:
     # 解析 clarification_questions JSON 字段
     questions: list[str] | None = None
@@ -150,6 +186,12 @@ def _task_to_resp(t) -> TaskResponse:
             questions = payload.get("questions") if isinstance(payload, dict) else None
         except Exception:
             pass
+    # 失败信息（仅在需要时抽取，避免热路径浪费）
+    failure_reason: str | None = None
+    failure_category: str | None = None
+    retry_attempts = 0
+    if t.status in (TaskStatus.FAILED.value, TaskStatus.RECOVERABLE_FAILED.value):
+        failure_reason, failure_category, retry_attempts = _extract_failure_info(t.id)
     return TaskResponse(
         id=t.id,
         title=t.title or "",
@@ -162,6 +204,10 @@ def _task_to_resp(t) -> TaskResponse:
         requirement=t.requirement or "",
         clarification_answer=t.clarification_answer,
         clarification_questions=questions,
+        failure_reason=failure_reason,
+        failure_category=failure_category,
+        is_recoverable=(t.status == TaskStatus.RECOVERABLE_FAILED.value),
+        auto_retry_attempts=retry_attempts,
     )
 
 
@@ -276,6 +322,13 @@ async def _broadcast_terminal_status(task_id: str) -> None:
         await _broadcast_sse(task_id, {
             "type": "error",
             "message": f"任务执行失败（{task.current_gate}）",
+        })
+    elif task.status == TaskStatus.RECOVERABLE_FAILED:
+        # 失败但可重试：向前端推送 status，以便切换到重试面板
+        await _broadcast_sse(task_id, {
+            "type": "status",
+            "status": "RECOVERABLE_FAILED",
+            "current_gate": task.current_gate,
         })
     else:
         await _broadcast_sse(task_id, {"type": "done", "task_id": task_id})
@@ -699,6 +752,88 @@ async def approve_spec(task_id: str, background_tasks: BackgroundTasks):
 
     background_tasks.add_task(_resume_after_spec_review, task_id, True, "")
     return {"message": "规格文档已通过审阅，流水线继续推进", "status": "approved"}
+
+
+# ─────────────────────────────────────────────────────────────
+# 失败恢复（Phase 2h）：从 RECOVERABLE_FAILED 重试 / 放弃
+# ─────────────────────────────────────────────────────────────
+@app.post("/api/tasks/{task_id}/retry", response_model=dict)
+async def retry_recoverable_task(task_id: str, req: RetryRequest, background_tasks: BackgroundTasks):
+    """从 RECOVERABLE_FAILED 状态重新驱动任务执行。
+
+    幂等性：仅当 ``task.status == RECOVERABLE_FAILED`` 时受理；其它状态返回 409。
+    """
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    if task.status != TaskStatus.RECOVERABLE_FAILED:
+        raise HTTPException(
+            status_code=409,
+            detail=f"任务当前状态为 {task.status}，不是 RECOVERABLE_FAILED",
+        )
+
+    feedback = (req.feedback or "").strip()
+    background_tasks.add_task(_retry_recoverable_task, task_id, feedback)
+    return {
+        "message": "重试请求已收到，任务正在恢复执行",
+        "status": "resuming",
+        "from_gate": task.current_gate,
+    }
+
+
+@app.post("/api/tasks/{task_id}/abandon", response_model=dict)
+async def abandon_recoverable_task(task_id: str):
+    """用户放弃 RECOVERABLE_FAILED 任务，转入 FAILED 终态。"""
+    task = repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    if task.status != TaskStatus.RECOVERABLE_FAILED:
+        raise HTTPException(
+            status_code=409,
+            detail=f"任务当前状态为 {task.status}，不是 RECOVERABLE_FAILED",
+        )
+    from harness.orchestrator import Orchestrator
+    orch = Orchestrator()
+    orch._ensure_loaded()
+    try:
+        orch.abandon_task(task_id)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    # 同步推送终态
+    await _broadcast_sse(task_id, {
+        "type": "error",
+        "message": "任务已被用户放弃",
+    })
+    return {"message": "任务已放弃", "status": "FAILED"}
+
+
+async def _retry_recoverable_task(task_id: str, feedback: str):
+    """后台异步执行 retry_task。"""
+    loop = asyncio.get_running_loop()
+    try:
+        await loop.run_in_executor(None, _do_retry_recoverable, task_id, feedback)
+        await _broadcast_terminal_status(task_id)
+    except Exception as e:
+        await _broadcast_sse(task_id, {"type": "error", "message": str(e)})
+    finally:
+        _running_tasks.pop(task_id, None)
+        if task_id in _sse_subscribers and not _sse_subscribers[task_id]:
+            del _sse_subscribers[task_id]
+
+
+def _do_retry_recoverable(task_id: str, feedback: str) -> None:
+    """同步执行 RECOVERABLE_FAILED → RUNNING 重试（在线程池中运行）。"""
+    from harness.orchestrator import Orchestrator
+
+    orch = Orchestrator()
+    orch._ensure_loaded()
+    _running_tasks[task_id] = "running"
+    try:
+        orch.retry_task(task_id, feedback=feedback)
+        _running_tasks[task_id] = "done"
+    except Exception:
+        _running_tasks[task_id] = "failed"
+        raise
 
 
 async def _resume_after_spec_review(task_id: str, approved: bool, feedback: str):

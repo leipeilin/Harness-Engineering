@@ -69,3 +69,24 @@ fallback_mode:
   # 默认 strict：LLM 调用失败直接终止任务，不静默降级到 Stub
   # 仅在本地开发调试时可通过 env HARNESS_LLM_FALLBACK=stub 临时启用降级
   default: strict
+
+# ─────────────────────────────────────────────────────────────
+# 失败恢复策略（Phase 2h 引入）
+# ─────────────────────────────────────────────────────────────
+# 失败分类（由 orchestrator 自动判定）：
+#   TRANSIENT  —— 瞬时性外因失败：LLM 限流/超时/网络抖动、Debugger 不可用、预算击穿
+#   EXHAUSTED  —— 配额耗尽：rewind 已用完、非自愈 Gate 给了 verdict=FAIL
+#   FATAL      —— 不可重试：schema_invalid、未知 Agent、死循环、非法 rewind 边
+# 任意分类失败若被判定可恢复，会落入 RECOVERABLE_FAILED 而非 FAILED；FATAL 永远直接 FAILED。
+recovery:
+  # 自动重试：在 _drive_from 主循环内立即重试，不阻塞 web 请求线程超过 N 秒
+  auto_retry:
+    enabled: true                    # env: HARNESS_AUTO_RETRY=on/off 覆盖
+    max_attempts: 3                  # 同一失败点最多自动重试几次
+    backoff_sec: [0, 0, 0]           # 每次重试前等待秒数；当前为方案 a（立即同步），保留延迟扩展位
+    eligible: ["TRANSIENT"]          # 哪些类别会被自动重试
+  # 人工干预：失败转入 RECOVERABLE_FAILED，前端显示"重试 / 放弃"操作
+  manual_intervention:
+    enabled: true                    # env: HARNESS_MANUAL_RETRY=on/off 覆盖
+    eligible: ["TRANSIENT", "EXHAUSTED"]  # 哪些类别允许用户手动重试
+    feedback_max_chars: 8000         # 用户补充反馈的最大字数

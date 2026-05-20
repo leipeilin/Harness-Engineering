@@ -15,6 +15,7 @@ function statusBadge(t: Task) {
   switch (t.status) {
     case "DONE": return { cls: "bg-emerald-500/15 text-emerald-500", text: "完成" };
     case "FAILED": return { cls: "bg-rose-500/15 text-rose-500", text: "失败" };
+    case "RECOVERABLE_FAILED": return { cls: "bg-orange-500/15 text-orange-500", text: "可重试" };
     case "CLARIFYING": return { cls: "bg-amber-500/15 text-amber-500", text: "澄清" };
     case "REVIEWING": return { cls: "bg-amber-500/15 text-amber-500", text: "审阅" };
     default: return { cls: "bg-blue-500/15 text-blue-500", text: "运行中" };

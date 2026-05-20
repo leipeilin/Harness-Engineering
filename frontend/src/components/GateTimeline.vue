@@ -12,7 +12,7 @@ interface NodeState {
   name: string;
   fullName: string;
   description: string;
-  state: "done" | "active" | "pending" | "failed" | "review" | "clarify";
+  state: "done" | "active" | "pending" | "failed" | "review" | "clarify" | "recoverable";
 }
 
 const nodes = computed<NodeState[]>(() => {
@@ -26,6 +26,8 @@ const nodes = computed<NodeState[]>(() => {
       state = "done";
     } else if (t.status === "FAILED") {
       state = i < cur ? "done" : i === cur ? "failed" : "pending";
+    } else if (t.status === "RECOVERABLE_FAILED") {
+      state = i < cur ? "done" : i === cur ? "recoverable" : "pending";
     } else if (i < cur) {
       state = "done";
     } else if (i === cur) {
@@ -80,6 +82,7 @@ const progress = computed(() => {
               'bg-emerald-500 border-emerald-500 text-white': n.state === 'done',
               'bg-brand-500 border-brand-500 text-white animate-pulse': n.state === 'active',
               'bg-amber-500 border-amber-500 text-white': n.state === 'review' || n.state === 'clarify',
+              'bg-orange-500 border-orange-500 text-white animate-pulse': n.state === 'recoverable',
               'bg-rose-500 border-rose-500 text-white': n.state === 'failed',
               'bg-[var(--surface-1)] border-[var(--border-1)] text-[var(--text-3)]': n.state === 'pending',
             }"
@@ -113,6 +116,10 @@ const progress = computed(() => {
               v-else-if="n.state === 'failed'"
               class="chip bg-rose-500/15 text-rose-500"
             >失败</span>
+            <span
+              v-else-if="n.state === 'recoverable'"
+              class="chip bg-orange-500/15 text-orange-500"
+            >可重试</span>
           </div>
           <div class="text-[11px] text-[var(--text-3)] mt-0.5 leading-snug">
             {{ n.description }}

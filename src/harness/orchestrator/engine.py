@@ -47,8 +47,15 @@ from harness.contracts.states import (
     SpecRevisionStatus,
     TaskStatus,
     Verdict,
+    IllegalTaskTransition,
 )
 from harness.llm.errors import BudgetExceededError
+from harness.orchestrator.recovery import (
+    FailureCategory,
+    RecoveryConfig,
+    classify_failure,
+    load_recovery_config,
+)
 from harness.storage import db as db_mod
 from harness.storage import repo
 from harness.storage.db import session_scope
@@ -121,6 +128,20 @@ class Orchestrator:
     artifacts_root: Path | None = None
     _workflow: dict[str, Any] | None = None
     _contracts: dict[str, dict[str, Any]] | None = None
+
+    # ── 自动重试状态（per-task） ───────────────────────────────
+    # 仅在单次 _drive_with_auto_retry 生命周期内有效；任务退出主循环后会被清理。
+    _auto_retry_attempts: dict[str, int] = field(default_factory=dict)
+    _pending_auto_retry: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    # ── recovery 配置缓存（每个 Orchestrator 实例缓存一次） ────
+    _recovery_cache: RecoveryConfig | None = None
+
+    def _recovery_config(self) -> RecoveryConfig:
+        """获取最新生效的 recovery 配置（含 env 覆盖）。"""
+        if self._recovery_cache is None:
+            self._recovery_cache = load_recovery_config(self.repo_root)
+        return self._recovery_cache
 
     # ── bootstrap ────────────────────────────────────────────
     def bootstrap(self) -> None:
@@ -195,10 +216,10 @@ class Orchestrator:
         task = repo.get_task(task_id)
         if task is None:
             raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
-        if task.status in ("DONE", "FAILED", "CLARIFYING", "REVIEWING"):
+        if task.status in ("DONE", "FAILED", "CLARIFYING", "REVIEWING", "RECOVERABLE_FAILED"):
             logger.info("run_to_end: task %s 已是终态/暂停态 %s，跳过", task_id, task.status)
             return
-        self._drive_from(task_id, task.current_gate or "G0_Intake")
+        self._drive(task_id, task.current_gate or "G0_Intake")
 
     # ── resume_after_clarification ───────────────────────────
     def resume_after_clarification(self, task_id: str, answer: str) -> None:
@@ -226,7 +247,7 @@ class Orchestrator:
             payload={"answer_length": len(answer)},
         )
         repo.update_task_gate(task_id, "G0_Intake")
-        self._drive_from(task_id, "G0_Intake")
+        self._drive(task_id, "G0_Intake")
 
     # ── resume_after_spec_review ─────────────────────────────
     def resume_after_spec_review(self, task_id: str, *, approved: bool, feedback: str = "") -> None:
@@ -270,7 +291,7 @@ class Orchestrator:
             # 恢复为 RUNNING 并重跑 G2_Arch（Architect 会读取 spec_feedback）
             repo.finalize_task(task_id, TaskStatus.RUNNING)
             repo.update_task_gate(task_id, "G2_Arch")
-            self._drive_from(task_id, "G2_Arch")
+            self._drive(task_id, "G2_Arch")
 
     def _drive_from_next(self, task_id: str, current_gate: str) -> None:
         """从 current_gate 的下一个 forward edge 开始推进（跳过 current_gate 本身）。"""
@@ -285,7 +306,7 @@ class Orchestrator:
             self._fail(task_id, f"NO_FORWARD_EDGE_FROM:{current_gate}")
             return
         repo.append_event(task_id, "gate_exit", gate=current_gate)
-        self._drive_from(task_id, next_gate)
+        self._drive(task_id, next_gate)
 
     # ── resume ───────────────────────────────────────────────
     def resume(self, task_id: str) -> None:
@@ -301,7 +322,7 @@ class Orchestrator:
         task = repo.get_task(task_id)
         if task is None:
             raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
-        if task.status in ("DONE", "FAILED", "CLARIFYING", "REVIEWING"):
+        if task.status in ("DONE", "FAILED", "CLARIFYING", "REVIEWING", "RECOVERABLE_FAILED"):
             logger.info("resume: task %s 已是终态/暂停态 %s，跳过", task_id, task.status)
             return
         current_gate = task.current_gate or "G0_Intake"
@@ -319,9 +340,176 @@ class Orchestrator:
             )
             repo.finalize_task(task_id, TaskStatus.DONE)
             return
-        self._drive_from(task_id, current_gate)
+        self._drive(task_id, current_gate)
+
+    # ── 人工干预：从 RECOVERABLE_FAILED 重试 ────────────────────
+    def retry_task(self, task_id: str, *, feedback: str = "") -> None:
+        """从 RECOVERABLE_FAILED 状态重新驱动任务。
+
+        幂等保护：状态非 RECOVERABLE_FAILED 时抛 INVALID_STATE，由 web 层转 409。
+
+        副作用
+        ------
+        - 重置该任务的"自动重试计数"，给用户一次完整新机会
+        - 落 ``task_retry`` 审计事件，含 attempt_id / feedback 长度
+        - 若提供反馈文本，落 ``user_retry_feedback`` 事件供下次 Agent 读取
+        - 状态切回 RUNNING，从 ``current_gate`` 重新驱动
+        """
+        self._ensure_loaded()
+        cfg = self._recovery_config()
+        if not cfg.manual_intervention.enabled:
+            raise OrchestratorError(
+                "MANUAL_RETRY_DISABLED",
+                "人工干预开关未启用，无法手动重试",
+            )
+
+        task = repo.get_task(task_id)
+        if task is None:
+            raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
+        if task.status != TaskStatus.RECOVERABLE_FAILED:
+            raise OrchestratorError(
+                "INVALID_STATE",
+                f"task {task_id} 当前状态为 {task.status}，不是 RECOVERABLE_FAILED",
+            )
+
+        # 反馈长度校验（安全性）
+        feedback = (feedback or "").strip()
+        if len(feedback) > cfg.manual_intervention.feedback_max_chars:
+            raise OrchestratorError(
+                "FEEDBACK_TOO_LONG",
+                f"反馈文本超过上限 {cfg.manual_intervention.feedback_max_chars} 字符",
+            )
+
+        current_gate = task.current_gate or "G0_Intake"
+        attempt_id = hashlib.sha256(
+            f"{task_id}|{current_gate}|{task.updated_at}".encode("utf-8")
+        ).hexdigest()[:16]
+
+        # 幂等：清空自动重试残留（理论上 RECOVERABLE_FAILED 时已经清空过）
+        self._auto_retry_attempts.pop(task_id, None)
+        self._pending_auto_retry.pop(task_id, None)
+
+        # 落审计事件
+        repo.append_event(
+            task_id,
+            "task_retry",
+            gate=current_gate,
+            payload={
+                "attempt_id": attempt_id,
+                "from_gate": current_gate,
+                "feedback_length": len(feedback),
+                "trigger": "manual",
+            },
+        )
+        if feedback:
+            # 落入 debug_decision 风格事件，便于下次重跑的 Agent 通过
+            # repo.list_events 读取最近一条作为 prompt 补充
+            repo.append_event(
+                task_id,
+                "debug_decision",
+                gate=current_gate,
+                agent="User",
+                payload={
+                    "failed_gate": current_gate,
+                    "failed_agent": "User",
+                    "rewind_to": current_gate,
+                    "feedback_for_next_run": feedback,
+                    "root_cause": "user_retry_feedback",
+                    "confidence": 1.0,
+                    "attempts_so_far": 0,
+                    "trigger": "manual_retry",
+                },
+            )
+
+        # 状态切回 RUNNING（走专用入口，校验 RECOVERABLE_FAILED → RUNNING 转移）
+        repo.set_task_running_for_retry(task_id)
+        # 从 current_gate 重跑
+        self._drive(task_id, current_gate)
+
+    # ── 人工干预：放弃 RECOVERABLE_FAILED 任务 ──────────────────
+    def abandon_task(self, task_id: str, *, reason: str = "user_abandoned") -> None:
+        """用户放弃 RECOVERABLE_FAILED 任务，将其转入 FAILED 终态。"""
+        self._ensure_loaded()
+        task = repo.get_task(task_id)
+        if task is None:
+            raise OrchestratorError("TASK_NOT_FOUND", f"task {task_id} 不存在")
+        if task.status != TaskStatus.RECOVERABLE_FAILED:
+            raise OrchestratorError(
+                "INVALID_STATE",
+                f"task {task_id} 当前状态为 {task.status}，不是 RECOVERABLE_FAILED",
+            )
+        repo.append_event(
+            task_id,
+            "task_final",
+            payload={
+                "status": TaskStatus.FAILED.value,
+                "reason": f"USER_ABANDONED:{reason}",
+                "category": FailureCategory.FATAL.value,
+                "recoverable": False,
+                "trigger": "manual_abandon",
+            },
+        )
+        repo.finalize_task(task_id, TaskStatus.FAILED)
+        logger.info("task %s 被用户放弃 (reason=%s)", task_id, reason)
 
     # ── 主驱动循环（run_to_end / resume 共用） ────────────────
+    def _drive(self, task_id: str, start_gate: str) -> None:
+        """带自动重试包装的主驱动器。
+
+        所有"启动主路径"的入口都应调用本方法，而不是直接调 ``_drive_from``。
+        本方法在 ``_drive_from`` 退出后检查 ``_pending_auto_retry`` 标志位：
+        - 若有挂起的自动重试 → 同步立即重新调用 ``_drive_from``（方案 a）
+        - 若无 → 清理临时状态返回
+
+        ``_pending_auto_retry`` 由 :meth:`_terminate` 在判定符合自动重试条件
+        时设置。该机制天然解决幂等问题：每次 ``_drive_from`` 退栈后都到
+        最外层重新决策，不会在内部递归。
+
+        埋点：保留 ``backoff_sec`` 已读但同步不真正等待。未来切换到方案 b
+        （后台延迟调度）时，把 ``time.sleep(delay)`` 替换为
+        ``BackgroundTasks.add_task(self._drive, ...)`` 即可，调用方无感知。
+        """
+        try:
+            while True:
+                self._drive_from(task_id, start_gate)
+                pending = self._pending_auto_retry.pop(task_id, None)
+                if pending is None:
+                    return  # 正常结束（DONE / FAILED / RECOVERABLE_FAILED / 暂停态）
+                # 准备下一轮自动重试
+                delay = int(pending.get("delay_sec") or 0)
+                if delay > 0:
+                    # TODO[future]: 方案 b 接入点 —— 此处替换为后台调度
+                    import time as _time
+                    _time.sleep(delay)
+                # 重试时从 task 当前 current_gate 出发（_terminate 未改 gate）
+                task = repo.get_task(task_id)
+                if task is None:
+                    return
+                start_gate = task.current_gate or "G0_Intake"
+                # 任务可能已被 _terminate 写为 RECOVERABLE_FAILED（不该发生：
+                # 因为 cfg.should_auto_retry 命中时 _terminate 直接 return）。
+                # 双保险：仅在 RUNNING 时才重启。
+                if task.status != TaskStatus.RUNNING:
+                    logger.warning(
+                        "task %s 自动重试跳过：当前状态 %s 非 RUNNING",
+                        task_id, task.status,
+                    )
+                    return
+                repo.append_event(
+                    task_id,
+                    "auto_retry_started",
+                    gate=start_gate,
+                    payload=pending,
+                )
+                logger.info(
+                    "task %s 自动重试 #%s/%s 启动 (gate=%s)",
+                    task_id, pending.get("attempt"), pending.get("max"), start_gate,
+                )
+        finally:
+            # 主循环退出（终止 / 暂停态 / 自动重试耗尽）后清理 per-task 状态
+            self._auto_retry_attempts.pop(task_id, None)
+            self._pending_auto_retry.pop(task_id, None)
+
     def _drive_from(self, task_id: str, start_gate: str) -> None:
         """从 ``start_gate`` 开始推进，直到达成 G8_Deliver 或任务被 _fail。
 
@@ -875,13 +1063,104 @@ class Orchestrator:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def _fail(self, task_id: str, reason: str) -> None:
+        """终止任务的统一入口（向后兼容名称）。
+
+        实际工作委托给 :meth:`_terminate`，由它根据 :class:`FailureCategory`
+        与 :class:`RecoveryConfig` 决定走 FAILED / RECOVERABLE_FAILED / 自动重试。
+
+        历史行为变更说明
+        ----------------
+        在 Phase 2h 之前，本方法直接把任务写为 FAILED。现在改为决策入口：
+        - FATAL 类失败 → 仍直接 FAILED
+        - TRANSIENT/EXHAUSTED 类失败 → 视配置决定 FAILED / RECOVERABLE_FAILED
+        - 自动重试由 ``_drive_with_auto_retry`` 顶层循环实现，本方法仅设置标志位
+        """
+        self._terminate(task_id, reason)
+
+    def _terminate(self, task_id: str, reason: str) -> None:
+        """决策型终止：根据失败分类与配置选择目标状态。
+
+        副作用
+        ------
+        - 写 ``task_final`` 事件，payload 含 ``category`` 与 ``reason``
+        - 调用 ``repo.finalize_task`` 切到 FAILED / RECOVERABLE_FAILED
+        - 若被自动重试覆盖，则 **不写 task_final 也不 finalize**，仅设置
+          ``_pending_auto_retry`` 标志位由顶层循环处理
+        """
+        category = classify_failure(reason)
+        cfg = self._recovery_config()
+
+        # 1) 自动重试：标志位由顶层循环消费
+        if cfg.should_auto_retry(category):
+            attempts_used = self._auto_retry_attempts.get(task_id, 0)
+            if attempts_used < cfg.auto_retry.max_attempts:
+                attempt_idx = attempts_used  # 0-based
+                delay = cfg.auto_retry.delay_for_attempt(attempt_idx)
+                self._auto_retry_attempts[task_id] = attempts_used + 1
+                self._pending_auto_retry[task_id] = {
+                    "reason": reason,
+                    "category": category.value,
+                    "attempt": attempts_used + 1,
+                    "max": cfg.auto_retry.max_attempts,
+                    "delay_sec": delay,
+                }
+                repo.append_event(
+                    task_id,
+                    "auto_retry_scheduled",
+                    payload={
+                        "reason": reason,
+                        "category": category.value,
+                        "attempt": attempts_used + 1,
+                        "max_attempts": cfg.auto_retry.max_attempts,
+                        "delay_sec": delay,
+                    },
+                )
+                logger.warning(
+                    "task %s 失败但符合自动重试条件 [%s] (尝试 %d/%d)，原因：%s",
+                    task_id, category.value, attempts_used + 1,
+                    cfg.auto_retry.max_attempts, reason,
+                )
+                return
+
+        # 2) 人工干预：转入 RECOVERABLE_FAILED
+        if cfg.should_pause_for_manual(category):
+            self._auto_retry_attempts.pop(task_id, None)
+            repo.append_event(
+                task_id,
+                "task_final",
+                payload={
+                    "status": TaskStatus.RECOVERABLE_FAILED.value,
+                    "reason": reason,
+                    "category": category.value,
+                    "recoverable": True,
+                },
+            )
+            try:
+                repo.finalize_task(task_id, TaskStatus.RECOVERABLE_FAILED)
+            except IllegalTaskTransition:
+                # 兜底：若状态机不允许转入（理论上 RUNNING/CLARIFYING/REVIEWING 都允许），
+                # 退化为 FAILED 以保证终止性
+                logger.exception("task %s 转入 RECOVERABLE_FAILED 失败，降级为 FAILED", task_id)
+                repo.finalize_task(task_id, TaskStatus.FAILED)
+            logger.warning(
+                "任务 %s 进入 RECOVERABLE_FAILED [%s]: %s", task_id, category.value, reason,
+            )
+            return
+
+        # 3) 真正失败
+        self._auto_retry_attempts.pop(task_id, None)
         repo.append_event(
             task_id,
             "task_final",
-            payload={"status": TaskStatus.FAILED.value, "reason": reason},
+            payload={
+                "status": TaskStatus.FAILED.value,
+                "reason": reason,
+                "category": category.value,
+                "recoverable": False,
+            },
         )
         repo.finalize_task(task_id, TaskStatus.FAILED)
-        logger.error("任务 %s 终止: %s", task_id, reason)
+        logger.error("任务 %s 终止 [%s]: %s", task_id, category.value, reason)
 
 
 __all__ = [

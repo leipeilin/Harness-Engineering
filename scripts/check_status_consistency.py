@@ -51,7 +51,7 @@ EXCLUDE_FILES = {
 # 各状态值集合（Single Source of Truth 的镜像，必须与 states.py 一致）
 AGENT_STATUS_VALUES = {"ok", "fail", "needs_clarification", "needs_review"}
 VERDICT_VALUES = {"PASS", "FAIL", "NEEDS_CHANGES"}
-TASK_STATUS_VALUES = {"RUNNING", "CLARIFYING", "REVIEWING", "DONE", "FAILED"}
+TASK_STATUS_VALUES = {"RUNNING", "CLARIFYING", "REVIEWING", "RECOVERABLE_FAILED", "DONE", "FAILED"}
 SPEC_REVISION_VALUES = {"pending_review", "revision_requested", "approved"}
 LLM_CALL_STATUS_VALUES = {"ok", "cache_hit", "schema_invalid", "rate_limit", "timeout", "error"}
 
