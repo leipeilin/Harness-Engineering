@@ -170,3 +170,51 @@ def test_debug_feedback_injected_into_next_run_payload(iso_env, monkeypatch):
     assert fb.get("failed_agent") == "CodeReviewer"
     assert fb.get("feedback_for_next_run")
     assert fb.get("attempts_so_far") == 1
+
+
+def test_rewind_cleans_src_workspace(iso_env, monkeypatch):
+    """B1 修复：rewind 到 G3_Gen 时，应清空 src/ 工作区，避免上一轮残留文件影响 Reviewer 复扫。"""
+    _ = iso_env
+    counter = _patch_code_reviewer_fail_times(monkeypatch, times=1)
+
+    # 在 Generator 第一次运行后，往 src/ 里塞一个"残留陈旧文件"
+    # 用 hook：每次 Generator._act 后写一个 stale 文件，模拟旧文件残留
+    from harness.agents.generator import Generator
+
+    original_gen_act = Generator._act
+    stale_path_seen: list[bool] = []
+
+    def gen_act_with_stale(self, msg, ctx):
+        result = original_gen_act(self, msg, ctx)
+        # 第一次（rewind 前）写一个旧文件；rewind 后再次进入时应该被清掉了
+        if counter[0] == 0:  # CodeReviewer 还没 FAIL → 当前是首轮 Generator
+            stale = ctx.task_dir / "src" / "stale_legacy.py"
+            stale.write_text("# legacy file should be removed on rewind\n", encoding="utf-8")
+        else:
+            # 第二次 Generator 跑前应当看不见 stale 文件了
+            stale_path_seen.append((ctx.task_dir / "src" / "stale_legacy.py").exists())
+        return result
+
+    monkeypatch.setattr(Generator, "_act", gen_act_with_stale)
+
+    orch = Orchestrator()
+    orch.bootstrap()
+    tid = orch.submit("rewind cleanup test")
+    orch.run_to_end(tid)
+
+    task = repo.get_task(tid)
+    assert task is not None and task.status == "DONE"
+
+    # 在 rewind 后的第二次 Generator 运行时，stale 文件必须已被清理
+    assert stale_path_seen, "rewind 后 Generator 应被再次调用"
+    assert all(seen is False for seen in stale_path_seen), (
+        f"rewind 后 src/stale_legacy.py 应已被清理，但仍存在：{stale_path_seen}"
+    )
+
+    # rewind_cleanup 事件应被写入审计
+    events = repo.list_events(tid)
+    cleanups = [e for e in events if e.kind == "rewind_cleanup"]
+    assert len(cleanups) == 1, "应有 1 条 rewind_cleanup 事件"
+    payload = cleanups[0].payload or {}
+    assert payload.get("rewind_to") == "G3_Gen"
+    assert "src" in (payload.get("cleaned_dirs") or [])

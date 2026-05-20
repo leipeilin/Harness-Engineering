@@ -43,7 +43,7 @@
 {
   "files": [
     {
-      "path": "src/{{ task_id }}_xxx.py",
+      "path": "src/hello.py",
       "kind": "source",
       "content": "完整的 Python 源码（含 docstring、类型注解、必要的 import）"
     }
@@ -55,8 +55,11 @@
 
 ## 硬性约束
 ### 文件路径
-- **所有 `path` 必须以 `src/` 开头**，形如 `src/{{ task_id }}_<name>.<ext>`；`<name>` 用小写英文+下划线，与 FR 的语义对应（例如 FR-01-hello → `src/{{ task_id }}_hello.py`）。
+- **所有 `path` 必须以 `src/` 开头**，使用语义化的模块/文件名，例如：
+  - 单技术栈：`src/hello.py`、`src/auth.py`、`src/utils/db.py`
+  - 多技术栈分子目录：`src/backend/app.py`、`src/frontend/main.ts`、`src/frontend/src/App.vue`
 - 支持多技术栈：`.py`、`.js`、`.ts`、`.jsx`、`.tsx`、`.vue`、`.html`、`.css`、`.json`、`.yaml` 等常见文件类型均可。
+- **关键：rewind 重生成时，必须沿用上一轮已存在的同义文件路径（用相同的 path 覆盖即可），不要新建带 task_id 前缀或时间戳的"副本文件"，否则旧文件残留会再次触发审查失败。**
 - 允许写入的目录白名单（**超出这些会被拒绝落盘**）：
 {% for s in write_scope %}  - {{ s }}
 {% endfor %}

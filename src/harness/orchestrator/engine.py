@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,6 +77,13 @@ MAX_REWIND_PER_GATE = 1
 
 # C 项：同一 (agent, gate) 的 agent_end state_hash 连续相同达该阈值 → 判定死循环
 LOOP_THRESHOLD = 3
+
+# B1 修复：rewind 到指定 Gate 时需要清理的工作区目录（避免上一轮残留产物影响 Reviewer 复扫）
+# key = rewind_to 目标 Gate；value = 相对 ``artifacts/<task_id>/`` 的目录列表
+# 注意：不要清 spec.md/interfaces.yaml 等上游契约（rewind 不会回到那一段）
+REWIND_CLEAN_DIRS: dict[str, tuple[str, ...]] = {
+    "G3_Gen": ("src",),  # 回退到 Generator 时清空源码目录，让本轮成为唯一真相
+}
 
 
 class _BudgetExceededSignal(Exception):
@@ -179,6 +187,36 @@ class Orchestrator:
 
         env = os.environ.get("HARNESS_ARTIFACTS_ROOT")
         return Path(env) if env else Path("./artifacts")
+
+    def _cleanup_workspace_for_rewind(self, task_id: str, rewind_to: str) -> list[str]:
+        """B1 修复：rewind 前清空目标 Gate 关心的工作区目录。
+
+        例如 rewind_to == ``G3_Gen`` 时清空 ``artifacts/<task_id>/src/``；
+        防止上一轮 Generator 的旧产物残留导致 Reviewer 再次扫到旧问题。
+
+        Returns:
+            实际被清理的相对目录列表（用于审计落事件）。
+        """
+        targets = REWIND_CLEAN_DIRS.get(rewind_to)
+        if not targets:
+            return []
+        task_dir = self._art_root() / task_id
+        cleaned: list[str] = []
+        for rel in targets:
+            target = task_dir / rel
+            if not target.exists():
+                continue
+            try:
+                shutil.rmtree(target)
+                cleaned.append(rel)
+            except OSError as exc:  # pragma: no cover - 文件系统异常仅审计不阻断
+                logger.warning(
+                    "rewind cleanup failed: task=%s dir=%s err=%s",
+                    task_id,
+                    rel,
+                    exc,
+                )
+        return cleaned
 
     # ── submit ───────────────────────────────────────────────
     def submit(self, requirement_text: str, *, title: str = "") -> str:
@@ -675,6 +713,15 @@ class Orchestrator:
                 gate=next_gate,
                 payload={"to": rewind_to, "attempts": attempts + 1},
             )
+            # B1 修复：清理 rewind 目标 Gate 重跑前可能残留的工作区目录
+            cleaned = self._cleanup_workspace_for_rewind(task_id, rewind_to)
+            if cleaned:
+                repo.append_event(
+                    task_id,
+                    "rewind_cleanup",
+                    gate=next_gate,
+                    payload={"rewind_to": rewind_to, "cleaned_dirs": cleaned},
+                )
             repo.append_event(task_id, "gate_exit", gate=next_gate)
             repo.update_task_gate(task_id, rewind_to)
             current = rewind_to
