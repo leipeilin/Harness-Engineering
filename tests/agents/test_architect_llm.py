@@ -309,7 +309,10 @@ def test_architect_prompt_renders_error_decision_table(architect_ctx):
         requirement_digest="test",
         acceptance_criteria=["a"],
         write_scope=[f"artifacts/{ctx.task_id}/src/"],
+        planner_reasoning="",
         error_registry=_load_error_registry(),
+        spec_feedback="",
+        previous_spec="",
     )
 
     # ① 决策树表头
