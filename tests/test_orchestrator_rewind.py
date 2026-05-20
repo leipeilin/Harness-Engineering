@@ -218,3 +218,63 @@ def test_rewind_cleans_src_workspace(iso_env, monkeypatch):
     payload = cleanups[0].payload or {}
     assert payload.get("rewind_to") == "G3_Gen"
     assert "src" in (payload.get("cleaned_dirs") or [])
+
+
+def test_task_final_includes_failure_summary(iso_env, monkeypatch):
+    """C4 修复：任务失败时 task_final.payload 应包含面向用户的聚合摘要。"""
+    _ = iso_env
+    # 让 CodeReviewer 永远失败 → 必然 REWIND_EXHAUSTED
+    _patch_code_reviewer_fail_times(monkeypatch, times=999)
+
+    orch = Orchestrator()
+    orch.bootstrap()
+    tid = orch.submit("failure summary test")
+    orch.run_to_end(tid)
+
+    events = repo.list_events(tid)
+    finals = [e for e in events if e.kind == "task_final"]
+    assert finals, "必须写 task_final"
+    payload = finals[-1].payload or {}
+
+    # 基本字段（旧）
+    assert payload.get("category") in ("EXHAUSTED", "FATAL", "TRANSIENT")
+    assert "REWIND_EXHAUSTED" in payload.get("reason", "")
+
+    # 新增聚合字段
+    assert payload.get("failed_gate") == "G5_Review"
+    assert payload.get("failed_agent") == "CodeReviewer"
+    assert payload.get("agent_verdict") == "FAIL"
+    # business_stage 应映射为中文
+    assert payload.get("business_stage") == "代码评审"
+    # user_message 是一句话总结
+    user_msg = payload.get("user_message", "")
+    assert "代码评审" in user_msg
+    # agent_reason 应包含 reason_chain 内容
+    assert "CodeReviewer" in (payload.get("agent_reason") or "")
+    # debugger 字段（Stub Debugger 也会给 root_cause/feedback）
+    assert payload.get("debugger_root_cause"), "应有 Debugger root_cause"
+    assert payload.get("debugger_suggestion"), "应有 Debugger suggestion"
+
+
+def test_build_failure_summary_unit():
+    """C4 修复：_build_failure_summary 在无事件时返回空摘要而非崩溃。"""
+    from harness.orchestrator.engine import _build_failure_summary
+    from harness.orchestrator.recovery import FailureCategory
+
+    # 不存在的 task_id：DB 内无事件
+    summary = _build_failure_summary(
+        "non-existent-task-id-xxx",
+        "BUDGET_EXCEEDED:cost=$0.51 budget=$0.50",
+        FailureCategory.TRANSIENT,
+    )
+    # 必须返回 dict 且所有字段为字符串
+    assert isinstance(summary, dict)
+    for key in (
+        "failed_gate", "failed_agent", "business_stage",
+        "agent_verdict", "agent_reason",
+        "debugger_root_cause", "debugger_suggestion", "user_message",
+    ):
+        assert key in summary
+        assert isinstance(summary[key], str)
+    # user_message 必须有内容（即便没有 gate 也要能生成）
+    assert summary["user_message"]

@@ -1180,15 +1180,18 @@ class Orchestrator:
         # 2) 人工干预：转入 RECOVERABLE_FAILED
         if cfg.should_pause_for_manual(category):
             self._auto_retry_attempts.pop(task_id, None)
+            summary = _build_failure_summary(task_id, reason, category)
+            payload = {
+                "status": TaskStatus.RECOVERABLE_FAILED.value,
+                "reason": reason,
+                "category": category.value,
+                "recoverable": True,
+            }
+            payload.update(summary)
             repo.append_event(
                 task_id,
                 "task_final",
-                payload={
-                    "status": TaskStatus.RECOVERABLE_FAILED.value,
-                    "reason": reason,
-                    "category": category.value,
-                    "recoverable": True,
-                },
+                payload=payload,
             )
             try:
                 repo.finalize_task(task_id, TaskStatus.RECOVERABLE_FAILED)
@@ -1204,18 +1207,132 @@ class Orchestrator:
 
         # 3) 真正失败
         self._auto_retry_attempts.pop(task_id, None)
+        summary = _build_failure_summary(task_id, reason, category)
+        payload = {
+            "status": TaskStatus.FAILED.value,
+            "reason": reason,
+            "category": category.value,
+            "recoverable": False,
+        }
+        payload.update(summary)
         repo.append_event(
             task_id,
             "task_final",
-            payload={
-                "status": TaskStatus.FAILED.value,
-                "reason": reason,
-                "category": category.value,
-                "recoverable": False,
-            },
+            payload=payload,
         )
         repo.finalize_task(task_id, TaskStatus.FAILED)
         logger.error("任务 %s 终止 [%s]: %s", task_id, category.value, reason)
+
+
+# ─────────────────────────────────────────────────────────────
+# 失败信息聚合（Phase 2i 引入）
+# ─────────────────────────────────────────────────────────────
+# Gate 名 → 面向用户的业务阶段名映射（前端显示用）
+STAGE_BUSINESS_NAMES: dict[str, str] = {
+    "G0_Intake": "需求接收",
+    "G1_Plan": "方案规划",
+    "G2_Arch": "架构设计",
+    "G3_Gen": "代码生成",
+    "G4_LintBuild": "构建检查",
+    "G5_Review": "代码评审",
+    "G6_Security": "安全审查",
+    "G7_Test": "测试验证",
+    "G8_Deliver": "交付封装",
+}
+
+
+def _build_failure_summary(
+    task_id: str,
+    reason: str,
+    category: FailureCategory,
+) -> dict[str, Any]:
+    """回溯任务事件链，聚合面向用户的失败信息摘要。
+
+    返回字段（写入 ``task_final.payload``）：
+      - ``failed_gate``        触发失败的 Gate（来自最近 agent_end 或 reason 解析）
+      - ``failed_agent``       触发失败的 Agent 名
+      - ``business_stage``     业务阶段中文名（基于 STAGE_BUSINESS_NAMES 映射）
+      - ``agent_verdict``      Agent 给出的最终 verdict（FAIL / 空）
+      - ``agent_reason``       Agent reason_chain 拼接后的可读文本
+      - ``debugger_root_cause`` Debugger 给出的根因（最近一条 debug_decision）
+      - ``debugger_suggestion`` Debugger 的修复建议（feedback_for_next_run）
+      - ``user_message``       一句话总结（"在「业务阶段」失败：<reason>"）
+
+    设计要点：
+      - 仅读事件，不调 LLM；任何字段缺失时给出空字符串而非 None，方便前端渲染。
+      - 倒序扫描事件，第一条匹配即取，避免被后续事件覆盖。
+    """
+    summary: dict[str, Any] = {
+        "failed_gate": "",
+        "failed_agent": "",
+        "business_stage": "",
+        "agent_verdict": "",
+        "agent_reason": "",
+        "debugger_root_cause": "",
+        "debugger_suggestion": "",
+        "user_message": "",
+    }
+
+    try:
+        events = repo.list_events(task_id)
+    except Exception:  # pragma: no cover - 防御：DB 异常时仅返回基本信息
+        events = []
+
+    # 倒序扫描，分别取"最近一条"
+    for ev in reversed(events):
+        payload = ev.payload or {}
+        # agent_end 的 verdict=FAIL 或 status=fail
+        if (
+            not summary["failed_agent"]
+            and ev.kind == "agent_end"
+            and (payload.get("verdict") == "FAIL" or payload.get("status") == "fail")
+        ):
+            summary["failed_gate"] = ev.gate or ""
+            summary["failed_agent"] = ev.agent or ""
+            summary["agent_verdict"] = str(payload.get("verdict") or "")
+            chain = payload.get("reason_chain")
+            if isinstance(chain, list) and chain:
+                summary["agent_reason"] = "\n".join(str(x) for x in chain)
+        # debug_decision 一定带 root_cause / feedback_for_next_run
+        if not summary["debugger_root_cause"] and ev.kind == "debug_decision":
+            summary["debugger_root_cause"] = str(payload.get("root_cause") or "")
+            summary["debugger_suggestion"] = str(payload.get("feedback_for_next_run") or "")
+            # 若 agent_end 没扫到 failed_gate，用 debug_decision 兜底
+            if not summary["failed_gate"]:
+                summary["failed_gate"] = str(payload.get("failed_gate") or "")
+            if not summary["failed_agent"]:
+                summary["failed_agent"] = str(payload.get("failed_agent") or "")
+        # 两类信息都集齐则提早结束
+        if summary["failed_agent"] and summary["debugger_root_cause"]:
+            break
+
+    # 若仍没拿到 failed_gate，试图从 reason 字符串里提取（如 "REWIND_EXHAUSTED:G6_Security ..."）
+    if not summary["failed_gate"] and ":" in reason:
+        try:
+            tail = reason.split(":", 1)[1].strip()
+            first_token = tail.split()[0] if tail else ""
+            if first_token in STAGE_BUSINESS_NAMES:
+                summary["failed_gate"] = first_token
+        except Exception:  # pragma: no cover
+            pass
+
+    # 业务阶段中文名
+    summary["business_stage"] = STAGE_BUSINESS_NAMES.get(
+        summary["failed_gate"], summary["failed_gate"]
+    )
+
+    # 一句话总结：优先用业务阶段 + category，让用户一眼知道"哪个阶段什么类型的失败"
+    cat_phrase = {
+        FailureCategory.TRANSIENT: "遇到临时故障",
+        FailureCategory.EXHAUSTED: "自动诊断已尽力",
+        FailureCategory.FATAL: "出现致命错误",
+    }.get(category, "失败")
+    if summary["business_stage"]:
+        summary["user_message"] = f"在「{summary['business_stage']}」阶段{cat_phrase}"
+    else:
+        summary["user_message"] = f"任务{cat_phrase}"
+
+    return summary
 
 
 __all__ = [
@@ -1226,4 +1343,5 @@ __all__ = [
     "DEBUGGER_ELIGIBLE_GATES",
     "MAX_REWIND_PER_GATE",
     "LOOP_THRESHOLD",
+    "STAGE_BUSINESS_NAMES",
 ]

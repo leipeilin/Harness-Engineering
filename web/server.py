@@ -110,6 +110,8 @@ class TaskResponse(BaseModel):
     failure_category: str | None = None  # TRANSIENT | EXHAUSTED | FATAL
     is_recoverable: bool = False  # status == RECOVERABLE_FAILED 时为 true
     auto_retry_attempts: int = 0  # 已发生的自动重试次数
+    # Phase 2i：面向用户的失败摘要（仅 FAILED / RECOVERABLE_FAILED 时非空）
+    failure_summary: dict[str, Any] | None = None
 
 
 class EventResponse(BaseModel):
@@ -150,31 +152,48 @@ def _fmt_dt(dt: datetime | None) -> str:
     return dt.isoformat(timespec="seconds")
 
 
-def _extract_failure_info(task_id: str) -> tuple[str | None, str | None, int]:
-    """从任务事件中抽取最近一次失败原因、分类与自动重试次数。
+def _extract_failure_info(task_id: str) -> tuple[str | None, str | None, int, dict[str, Any] | None]:
+    """从任务事件中抽取最近一次失败原因、分类、重试次数与失败摘要。
 
-    返回 (failure_reason, failure_category, auto_retry_attempts)。仅供剧本中
-    FAILED / RECOVERABLE_FAILED 状态时使用；RUNNING/DONE 状态也可能查到
-    历史事件，但调用方可选择是否读取。
+    返回 (failure_reason, failure_category, auto_retry_attempts, failure_summary)。
+    failure_summary 是面向用户的聚合字段集，包含 user_message / failed_gate /
+    failed_agent / business_stage / agent_verdict / agent_reason / debugger_root_cause /
+    debugger_suggestion。使用 task_final.payload 中由 _build_failure_summary 预先计
+    算好的字段；若任务是老版本 (在 Phase 2i 之前创建的) 则该字段为 None。
     """
     failure_reason: str | None = None
     failure_category: str | None = None
+    failure_summary: dict[str, Any] | None = None
     retry_attempts = 0
+    # 该列表与 _build_failure_summary 产出字段保持一致
+    _SUMMARY_KEYS = (
+        "user_message",
+        "failed_gate",
+        "failed_agent",
+        "business_stage",
+        "agent_verdict",
+        "agent_reason",
+        "debugger_root_cause",
+        "debugger_suggestion",
+    )
     try:
         events = repo.list_events(task_id)
     except Exception:
-        return failure_reason, failure_category, retry_attempts
+        return failure_reason, failure_category, retry_attempts, failure_summary
     # 倒序扫描，取最后一条 task_final
     for ev in reversed(events):
         if ev.kind == "task_final" and isinstance(ev.payload, dict):
             failure_reason = ev.payload.get("reason")
             failure_category = ev.payload.get("category")
+            picked = {k: ev.payload.get(k) for k in _SUMMARY_KEYS if k in ev.payload}
+            if picked:
+                failure_summary = picked
             break
     # 累加自动重试计数
     for ev in events:
         if ev.kind == "auto_retry_scheduled":
             retry_attempts += 1
-    return failure_reason, failure_category, retry_attempts
+    return failure_reason, failure_category, retry_attempts, failure_summary
 
 
 def _task_to_resp(t) -> TaskResponse:
@@ -190,8 +209,14 @@ def _task_to_resp(t) -> TaskResponse:
     failure_reason: str | None = None
     failure_category: str | None = None
     retry_attempts = 0
+    failure_summary: dict[str, Any] | None = None
     if t.status in (TaskStatus.FAILED.value, TaskStatus.RECOVERABLE_FAILED.value):
-        failure_reason, failure_category, retry_attempts = _extract_failure_info(t.id)
+        (
+            failure_reason,
+            failure_category,
+            retry_attempts,
+            failure_summary,
+        ) = _extract_failure_info(t.id)
     return TaskResponse(
         id=t.id,
         title=t.title or "",
@@ -208,6 +233,7 @@ def _task_to_resp(t) -> TaskResponse:
         failure_category=failure_category,
         is_recoverable=(t.status == TaskStatus.RECOVERABLE_FAILED.value),
         auto_retry_attempts=retry_attempts,
+        failure_summary=failure_summary,
     )
 
 
