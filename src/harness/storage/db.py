@@ -39,22 +39,29 @@ def init_db(path: Path | str | None = None) -> None:
 
 
 def _migrate(engine) -> None:
-    """检测并补充 tasks 表中缺失的列（SQLite 不支持 IF NOT EXISTS，需手动判断）。"""
+    """检测并补充已有表中缺失的列（SQLite 不支持 IF NOT EXISTS，需手动判断）。
+
+    新增字段时**只需在此清单里追加一行**即可——下次启动会自动 ALTER 老库，
+    用户无需手动 drop & recreate。规则：
+    - 列必须可为 NULL 或有 DEFAULT，否则 SQLite 不允许 ALTER ADD（已建表存量行无值）
+    - TEXT 类型默认 NULL；模型层用 `default=""` 兜底空字符串语义
+    """
     _pending_columns = [
         ("tasks", "clarification_questions", "TEXT"),
         ("tasks", "clarification_answer",    "TEXT"),
+        # SpecRevision.impl_plan_content（C2: Architect 输出实现方案文档）
+        # 老库行没有这一列 → SELECT 整表会 OperationalError；
+        # 这里给个 DEFAULT '' 让旧行也能顺利读出空字符串。
+        ("spec_revisions", "impl_plan_content", "TEXT NOT NULL DEFAULT ''"),
     ]
+    import sqlalchemy as sa
     with engine.connect() as conn:
         for table, col, col_type in _pending_columns:
-            result = conn.execute(
-                __import__("sqlalchemy").text(f"PRAGMA table_info({table})")
-            )
+            result = conn.execute(sa.text(f"PRAGMA table_info({table})"))
             existing = {row[1] for row in result}
             if col not in existing:
                 conn.execute(
-                    __import__("sqlalchemy").text(
-                        f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"
-                    )
+                    sa.text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}")
                 )
                 conn.commit()
 
