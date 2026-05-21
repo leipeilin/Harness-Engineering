@@ -756,6 +756,7 @@ class Orchestrator:
                     "rewind_to": rewind_to,
                     "feedback_for_next_run": decision.get("feedback_for_next_run", ""),
                     "root_cause": decision.get("root_cause", ""),
+                    "failure_category": decision.get("failure_category", "UNKNOWN"),
                     "confidence": decision.get("confidence", 0.0),
                     "attempts_so_far": attempts + 1,
                 },
@@ -1153,6 +1154,7 @@ class Orchestrator:
                     "failed_agent": p.get("failed_agent", ""),
                     "root_cause": p.get("root_cause", ""),
                     "feedback_for_next_run": p.get("feedback_for_next_run", ""),
+                    "failure_category": p.get("failure_category", "UNKNOWN"),
                     "attempts_so_far": p.get("attempts_so_far", 0),
                 }
         return None

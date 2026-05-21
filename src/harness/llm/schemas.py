@@ -404,6 +404,19 @@ class DebuggerOutput(BaseModel):
         pattern=r"^G[0-8]_[A-Za-z][A-Za-z0-9]*$",
         description="建议回退到的 Gate id，必须命中 workflow.rewind_edges 白名单",
     )
+    failure_category: str = Field(
+        default="UNKNOWN",
+        pattern=r"^(PATH_MISMATCH|CONTRACT_VIOLATION|LLM_LOGIC_ERROR|DEPENDENCY_MISSING|CONFIG_ERROR|UNKNOWN)$",
+        description=(
+            "失败的根因分类，便于 Orchestrator 与下游 Agent 针对性处理：\n"
+            "- PATH_MISMATCH: 文件路径/import 路径与 impl_plan 不一致\n"
+            "- CONTRACT_VIOLATION: 代码与 spec 契约不匹配（FR、字段、错误码等）\n"
+            "- LLM_LOGIC_ERROR: 实现逻辑错误（业务断言失败、边界处理错误）\n"
+            "- DEPENDENCY_MISSING: 缺少声明依赖或未安装的库\n"
+            "- CONFIG_ERROR: 环境配置/构建配置错误\n"
+            "- UNKNOWN: 未能明确分类"
+        ),
+    )
     root_cause: str = Field(
         ...,
         min_length=1,

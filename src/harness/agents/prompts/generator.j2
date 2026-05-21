@@ -8,12 +8,20 @@
 
 ## ⚠ 本次是 Debugger 触发的重新生成（重读此段，务必针对性修正）
 - 失败 Gate：{{ debug_feedback.failed_gate }}（由 {{ debug_feedback.failed_agent }} 判 FAIL）
+- **failure_category**：{{ debug_feedback.failure_category | default('UNKNOWN') }}
 - 之前尝试次数：{{ debug_feedback.attempts_so_far }}
 - 根因摘要：{{ debug_feedback.root_cause }}
 - **Debugger 的修复建议（必须遵循）**：
 ```
 {{ debug_feedback.feedback_for_next_run }}
 ```
+{% if debug_feedback.failure_category == 'PATH_MISMATCH' %}
+> **PATH_MISMATCH 处置规则**：本次失败被判定为路径不一致。请**严格按 impl_plan.md 的 directory_layout / modules 列出的路径**重新生成；**不要在文件名里嵌入 task_id**；**不要为同一业务生成多个别名副本**；**沿用上一轮已存在的同义文件路径**（用相同 path 覆盖）。
+{% elif debug_feedback.failure_category == 'DEPENDENCY_MISSING' %}
+> **DEPENDENCY_MISSING 处置规则**：不要引入 impl_plan.dependencies 之外的第三方依赖；如确需引入，请在 changes 字段说明并保持 stdlib 兜底。
+{% elif debug_feedback.failure_category == 'CONTRACT_VIOLATION' %}
+> **CONTRACT_VIOLATION 处置规则**：仔细对照 spec.md 的 contract 块，确保字段名、错误码、postcondition 完全一致。
+{% endif %}
 请在本次输出中**明确解决上述问题**；可以在 `changes` 字段里用 "修正：..." 开头的条目列出你做了哪些针对性修复。
 {% endif %}
 

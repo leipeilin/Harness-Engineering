@@ -50,24 +50,92 @@ _DEFAULT_REWIND = {
 }
 
 
+# C5：失败分类启发式规则。Stub 路径用关键词匹配；LLM 路径优先用 LLM 给出的分类。
+_FAILURE_CATEGORY_RULES: list[tuple[str, list[str]]] = [
+    (
+        "PATH_MISMATCH",
+        [
+            "modulenotfounderror", "no module named", "importerror",
+            "cannot import", "找不到模块", "import 路径", "import path",
+            "缺少上游 artifact", "preconditionfailed",
+            "file not found", "no such file",
+            "syntaxerror", "invalid syntax",  # 文件名含 uuid 导致非法 module
+        ],
+    ),
+    (
+        "DEPENDENCY_MISSING",
+        [
+            "modulenotfounderror: no module named '",  # 优先比 PATH_MISMATCH 更具体
+            "pip install", "requirements", "未声明的外部依赖",
+        ],
+    ),
+    (
+        "CONTRACT_VIOLATION",
+        [
+            "fr 丢失", "fr 缺失", "字段不符", "contract", "不自洽",
+            "spec 和", "interfaces", "endpoint", "postcondition",
+            "schema 校验", "contract 校验",
+        ],
+    ),
+    (
+        "CONFIG_ERROR",
+        [
+            "build_failed", "build failed", "lint_failed", "ruff",
+            "pytest 配置", "pytest.ini", "pyproject.toml",
+        ],
+    ),
+    (
+        "LLM_LOGIC_ERROR",
+        [
+            "assertionerror", "assert", "expected", "actual", "断言",
+            "返回值", "等于", "should be", "should equal",
+        ],
+    ),
+]
+
+
+def _classify_failure(failure_reason: str, reason_chain: list[str]) -> str:
+    """启发式失败分类。返回 ``DebuggerOutput.failure_category`` 中的合法值。
+
+    优先级按 ``_FAILURE_CATEGORY_RULES`` 顺序：第一条命中即返回。
+    全都不命中时返回 ``"UNKNOWN"``。
+    """
+    haystack = (failure_reason + "\n" + "\n".join(reason_chain)).lower()
+    for category, keywords in _FAILURE_CATEGORY_RULES:
+        for kw in keywords:
+            if kw.lower() in haystack:
+                return category
+    return "UNKNOWN"
+
+
 class Debugger(BaseAgent):
     """自愈回路决策者；bound_stages=[]，仅由 Orchestrator 旁路触发。"""
 
     name = "Debugger"
 
-    # ── Stub 路径 ───────────────────────────────────────────
+    # ── Stub 路径 ───────────────────────────────────
     def _act(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         failed_gate = str(msg.payload.get("failed_gate") or "G5_Review")
         failed_agent = str(msg.payload.get("failed_agent") or "Unknown")
         failure_reason = str(msg.payload.get("failure_reason") or "FAIL")
         attempts_so_far = int(msg.payload.get("attempts_so_far") or 0)
+        raw_chain = msg.payload.get("reason_chain") or []
+        reason_chain = [str(x) for x in raw_chain if isinstance(x, (str, bytes))]
 
         rewind_to = _DEFAULT_REWIND.get(failed_gate, "G3_Gen")
-        root_cause = f"{failed_agent} 在 {failed_gate} 判 FAIL；Stub 默认回退到 {rewind_to}"
+        # C5：Stub 路径也给失败分类，仅靠关键词匹配
+        category = _classify_failure(failure_reason, reason_chain)
+        root_cause = f"{failed_agent} 在 {failed_gate} 判 FAIL；Stub 默认回退到 {rewind_to}。分类：{category}"
         feedback = (
             f"请根据 {failed_agent} 的 reason_chain 修正代码；"
             f"特别是失败原因：{failure_reason}"
         )
+        if category == "PATH_MISMATCH":
+            feedback += (
+                "\n该失败被判定为路径不一致（PATH_MISMATCH）。请检查与 impl_plan.md "
+                "的 directory_layout / modules 是否一致，不要在文件名里嵌入 task_id，"
+                "不要为同类文件生成多个别名副本。"
+            )
         report_md = _render_report(
             failed_gate=failed_gate,
             failed_agent=failed_agent,
@@ -78,6 +146,7 @@ class Debugger(BaseAgent):
             attempts_so_far=attempts_so_far,
             confidence=0.4,
             source="stub",
+            failure_category=category,
         )
         art = self.write(ctx, "debug_report.md", report_md)
         return AgentResult(
@@ -86,18 +155,19 @@ class Debugger(BaseAgent):
             artifacts=[art],
             reason_chain=[
                 f"Debugger(stub): 失败 Gate={failed_gate}，建议回退到 {rewind_to}",
+                f"Debugger(stub): failure_category={category}",
                 f"Debugger(stub): attempts_so_far={attempts_so_far}",
             ],
             metrics={
                 "rewind_to": rewind_to,
                 "feedback_for_next_run": feedback,
                 "root_cause": root_cause,
+                "failure_category": category,
                 "confidence": 0.4,
                 "attempts_so_far": attempts_so_far,
             },
             next_hint=f"rewind→{rewind_to}",
         )
-
     # ── LLM 路径 ───────────────────────────────────────────
     def _act_llm(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         failed_gate = str(msg.payload.get("failed_gate") or "G5_Review")
@@ -171,6 +241,7 @@ class Debugger(BaseAgent):
             f"cache_hit={cost.cache_hit}, usd={cost.usd:.6f}",
             f"Debugger(llm): 失败 Gate={failed_gate}，决策 rewind_to={rewind_to}"
             + ("（白名单覆盖）" if override else ""),
+            f"Debugger(llm): failure_category={llm_out.failure_category}",
             f"Debugger(llm): confidence={llm_out.confidence:.2f}",
         ]
 
@@ -183,6 +254,7 @@ class Debugger(BaseAgent):
                 "rewind_to": rewind_to,
                 "feedback_for_next_run": llm_out.feedback_for_next_run,
                 "root_cause": llm_out.root_cause,
+                "failure_category": llm_out.failure_category,
                 "confidence": llm_out.confidence,
                 "attempts_so_far": attempts_so_far,
                 "rewind_override": override,
@@ -204,6 +276,7 @@ def _render_report(
     attempts_so_far: int,
     confidence: float,
     source: str,
+    failure_category: str = "UNKNOWN",
 ) -> str:
     return dedent(
         f"""\
@@ -212,6 +285,7 @@ def _render_report(
         - **失败 Gate**：{failed_gate}
         - **失败 Agent**：{failed_agent}
         - **失败原因**：{failure_reason}
+        - **failure_category**：{failure_category}
         - **source**：{source}
 
         ## 根因分析
