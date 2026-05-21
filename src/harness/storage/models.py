@@ -146,6 +146,7 @@ class SpecRevision(SQLModel, table=True):
     spec_content: str = ""  # spec.md 的完整文本内容
     interfaces_content: str = ""  # interfaces.yaml 的完整文本内容
     feasibility_content: str = ""  # feasibility.md 的完整文本内容
+    impl_plan_content: str = ""  # impl_plan.md 的完整文本内容（C2 起 Architect 必产）
     status: str = Field(default="pending_review")  # pending_review / revision_requested / approved
     feedback: str | None = None  # 用户的修改意见/反馈
     created_at: datetime = Field(default_factory=_utcnow)

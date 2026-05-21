@@ -190,10 +190,16 @@ export const useTaskStore = defineStore("task", () => {
       });
     }
     if (t.status === "REVIEWING" && currentRevision.value) {
+      // Bug1 修复：审阅卡片 id 必须**仅基于 task.id 稳定**，不要含
+      // revision.id / version。否则用户在卡片内点击历史版本时
+      // currentRevision.value 被替换 → 此处 id 变化 → Vue diff 把整张
+      // SpecCard 节点销毁重建（甚至上层 v-if 链路里短暂错位），
+      // 表现就是"切到历史版本后审阅界面消失"。
+      // 卡片本身代表的是"本次审阅会话"，与具体在看哪一版无关。
       out.push({
-        id: `spec-${currentRevision.value.id}-${currentRevision.value.version}`,
+        id: `spec-review-${t.id}`,
         role: "card",
-        ts: Date.parse(currentRevision.value.created_at) || Date.now(),
+        ts: Date.parse(t.updated_at) || Date.now(),
         card: { type: "spec_review", revision: currentRevision.value },
       });
     }
@@ -748,6 +754,7 @@ function specRevisionEqual(a: SpecRevision | null, b: SpecRevision | null): bool
   if (a.spec_content?.length !== b.spec_content?.length) return false;
   if (a.interfaces_content?.length !== b.interfaces_content?.length) return false;
   if (a.feasibility_content?.length !== b.feasibility_content?.length) return false;
+  if ((a.impl_plan_content?.length ?? 0) !== (b.impl_plan_content?.length ?? 0)) return false;
   return true;
 }
 

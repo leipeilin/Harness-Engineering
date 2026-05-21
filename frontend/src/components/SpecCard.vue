@@ -4,7 +4,7 @@ import { storeToRefs } from "pinia";
 import { useTaskStore } from "@/stores/taskStore";
 import MarkdownView from "./MarkdownView.vue";
 
-type Tab = "spec" | "interfaces" | "feasibility";
+type Tab = "spec" | "interfaces" | "feasibility" | "impl_plan";
 
 const store = useTaskStore();
 const { currentRevision, revisionList, viewingRevisionVersion } = storeToRefs(store);
@@ -16,6 +16,7 @@ const tabDefs: { k: Tab; label: string }[] = [
   { k: "spec", label: "规格" },
   { k: "interfaces", label: "接口" },
   { k: "feasibility", label: "可行性" },
+  { k: "impl_plan", label: "实现方案" },
 ];
 
 const isViewingHistorical = computed(() => {
@@ -31,8 +32,12 @@ const content = computed(() => {
     case "spec": return r.spec_content;
     case "interfaces": return r.interfaces_content;
     case "feasibility": return r.feasibility_content;
+    case "impl_plan": return r.impl_plan_content || "";
   }
 });
+
+// 当前 tab 对应的内容是否完全为空（用于"实现方案"在老任务上的占位提示）
+const isEmptyContent = computed(() => !content.value || !content.value.trim());
 
 function statusText(s: string) {
   switch (s) {
@@ -129,7 +134,18 @@ function backToLatest() {
 
     <!-- body -->
     <div class="p-4 max-h-[60vh] overflow-y-auto" data-testid="spec-content">
-      <MarkdownView :source="content" v-if="content" />
+      <MarkdownView :source="content" v-if="!isEmptyContent" />
+      <div v-else-if="tab === 'impl_plan'" class="text-sm text-[var(--text-3)] space-y-2">
+        <div class="flex items-center gap-2">
+          <span class="i-carbon-information text-[var(--text-2)]" />
+          <span>本任务暂未生成实现方案文档</span>
+        </div>
+        <div class="text-xs leading-relaxed">
+          实现方案（impl_plan.md）由 Architect 输出，描述技术栈、目录布局、模块拆分、命名规范、依赖等
+          实现层细节，用于约束 Generator/CodeReviewer/QA 等下游 Agent 的产出口径。
+          老任务（架构阶段早于本功能上线）可能未保存该字段。
+        </div>
+      </div>
       <div v-else class="text-sm text-[var(--text-3)]">该字段为空</div>
     </div>
   </div>

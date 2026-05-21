@@ -87,6 +87,7 @@ export interface SpecRevision {
   spec_content: string;
   interfaces_content: string;
   feasibility_content: string;
+  impl_plan_content: string;
   created_at: string;
 }
 

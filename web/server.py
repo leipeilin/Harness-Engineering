@@ -709,6 +709,7 @@ class SpecRevisionResponse(BaseModel):
     spec_content: str
     interfaces_content: str
     feasibility_content: str
+    impl_plan_content: str = ""
     created_at: str
 
 
@@ -722,6 +723,7 @@ def _rev_to_resp(rev) -> SpecRevisionResponse:
         spec_content=rev.spec_content,
         interfaces_content=rev.interfaces_content,
         feasibility_content=rev.feasibility_content,
+        impl_plan_content=getattr(rev, "impl_plan_content", "") or "",
         created_at=_fmt_dt(rev.created_at),
     )
 

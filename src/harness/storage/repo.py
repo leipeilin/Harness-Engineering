@@ -355,6 +355,7 @@ def create_spec_revision(
     spec_content: str,
     interfaces_content: str = "",
     feasibility_content: str = "",
+    impl_plan_content: str = "",
 ) -> SpecRevision:
     """创建新的 spec 版本记录。version 自动递增。"""
     with session_scope() as s:
@@ -374,6 +375,7 @@ def create_spec_revision(
             spec_content=spec_content,
             interfaces_content=interfaces_content,
             feasibility_content=feasibility_content,
+            impl_plan_content=impl_plan_content,
             status=SpecRevisionStatus.PENDING_REVIEW.value,
         )
         s.add(rev)

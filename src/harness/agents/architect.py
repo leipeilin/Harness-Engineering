@@ -262,6 +262,7 @@ class Architect(BaseAgent):
             spec_content=spec_text,
             interfaces_content=interfaces_text,
             feasibility_content=feasibility_text,
+            impl_plan_content=impl_plan_text,
         )
 
         verdict = self._verdict_from_feasibility(llm_out)
