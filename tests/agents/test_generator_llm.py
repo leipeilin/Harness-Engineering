@@ -323,3 +323,128 @@ def test_collect_existing_files_categorizes_correctly(generator_ctx):
     assert "review_report.md" in paths_by_cat.get("other", set())
     # 每个条目都有 size 字段
     assert all("size" in f and isinstance(f["size"], int) for f in files)
+
+
+# ── Phase 3：op + patch_set 行为 ───────────────────────────
+def test_generator_llm_first_round_writes_patch_set(generator_ctx):
+    """首次生成（无 rewind）：所有文件都按 add 处理；patch_set_latest.json + round_001.json 落盘。"""
+    agent, ctx, msg = generator_ctx
+    payload = _sample_payload(ctx.task_id)
+    # 首次 LLM 不带 op 字段 → schema 默认 modify；agent 端会自动改判 add
+    _inject_completion(_fake_fn(payload))
+
+    result = agent.run(msg, ctx)
+
+    assert result.status == "ok"
+    paths = {a.path for a in result.artifacts}
+    assert "patch_set_latest.json" in paths
+    assert "patch_sets/round_001.json" in paths
+
+    latest = json.loads((ctx.task_dir / "patch_set_latest.json").read_text("utf-8"))
+    assert latest["round"] == 1
+    assert latest["is_rewind"] is False
+    # 首次场景下没有 old 文件 → modify 被改判为 add
+    ops = {f["path"]: f["op"] for f in latest["files"]}
+    assert ops[f"src/{ctx.task_id}_hello.py"] == "add"
+    # 至少 added > 0
+    e = next(f for f in latest["files"] if f["path"] == f"src/{ctx.task_id}_hello.py")
+    assert e["added"] > 0
+    assert e["removed"] == 0
+
+
+def test_generator_llm_rewind_keeps_unchanged_files(generator_ctx):
+    """rewind 场景：op=keep 的文件不被覆盖；op=modify 实际写新内容；patch_set 含 diff。"""
+    agent, ctx, msg = generator_ctx
+    # 1) 第一轮：先用 happy path 生成基础文件
+    _inject_completion(_fake_fn(_sample_payload(ctx.task_id)))
+    agent.run(msg, ctx)
+    # 标记一个"未改变"的文件以验证 keep 不动它
+    keep_path = ctx.task_dir / "src" / "untouched.py"
+    keep_path.write_text("# original\n", encoding="utf-8")
+    keep_orig = keep_path.read_text("utf-8")
+
+    # 2) 第二轮（rewind）：修改 hello.py、保留 untouched.py
+    new_hello_content = (
+        '"""FR-01-hello impl v2."""\n\n\n'
+        "def hello(name: str) -> dict[str, str]:\n"
+        '    """Return greeting v2."""\n'
+        '    return {"message": "ok"}\n'
+    )
+    rewind_payload = {
+        "files": [
+            {
+                "path": f"src/{ctx.task_id}_hello.py",
+                "kind": "source",
+                "op": "modify",
+                "content": new_hello_content,
+            },
+            {
+                "path": "src/untouched.py",
+                "kind": "source",
+                "op": "keep",
+                "content": "",
+            },
+        ],
+        "changes": "- 修复 hello.py 的 docstring",
+        "reasoning": "",
+        "response_to_debugger": "已按反馈修复 hello.py 的 docstring，untouched.py 与本次问题无关因此保留",
+    }
+    msg.payload["debug_feedback"] = {
+        "failed_gate": "G5_Review",
+        "failed_agent": "CodeReviewer",
+        "failure_category": "CONTRACT_VIOLATION",
+        "root_cause": "docstring 不规范",
+        "feedback_for_next_run": "修复 hello.py 的 docstring",
+        "attempts_so_far": 0,
+    }
+    _inject_completion(_fake_fn(rewind_payload))
+
+    result = agent.run(msg, ctx)
+    assert result.status == "ok"
+
+    # untouched.py 内容必须保持原样
+    assert keep_path.read_text("utf-8") == keep_orig
+
+    # hello.py 必须是新内容
+    assert "v2" in (ctx.task_dir / f"src/{ctx.task_id}_hello.py").read_text("utf-8")
+
+    # patch_set_latest.json 反映本轮
+    latest = json.loads((ctx.task_dir / "patch_set_latest.json").read_text("utf-8"))
+    assert latest["round"] == 2
+    assert latest["is_rewind"] is True
+    assert "untouched.py" in latest["response_to_debugger"]
+    ops = {f["path"]: f["op"] for f in latest["files"]}
+    assert ops[f"src/{ctx.task_id}_hello.py"] == "modify"
+    assert ops["src/untouched.py"] == "keep"
+    # modify 条目应当有 unified diff
+    modify_entry = next(f for f in latest["files"] if f["op"] == "modify")
+    assert modify_entry["diff"].startswith("--- a/")
+    assert modify_entry["added"] > 0
+
+
+def test_generator_llm_op_delete_removes_file(generator_ctx):
+    """op=delete 实际删除文件，并在 patch_set 中记录 removed 行数。"""
+    agent, ctx, msg = generator_ctx
+    # 先种一个待删文件
+    target = ctx.task_dir / "src" / "to_be_removed.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("# obsolete\nprint('x')\n", encoding="utf-8")
+
+    payload = _sample_payload(ctx.task_id)
+    payload["files"].append(
+        {
+            "path": "src/to_be_removed.py",
+            "kind": "source",
+            "op": "delete",
+            "content": "",
+        }
+    )
+    _inject_completion(_fake_fn(payload))
+
+    agent.run(msg, ctx)
+
+    assert not target.exists(), "op=delete 应实际删除磁盘文件"
+    latest = json.loads((ctx.task_dir / "patch_set_latest.json").read_text("utf-8"))
+    delete_entry = next(f for f in latest["files"] if f["op"] == "delete")
+    assert delete_entry["removed"] >= 2
+    assert delete_entry["new_size"] == 0

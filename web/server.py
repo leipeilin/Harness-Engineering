@@ -972,6 +972,91 @@ def _do_resume_spec_review(task_id: str, approved: bool, feedback: str) -> None:
         raise
 
 
+# ── Phase 3：patch_set 查询接口 ────────────────────────────
+# 这些接口暴露 Generator 在每一轮（首次生成 + 历次 rewind 重生成）写入的
+# patch_sets/round_NNN.json 与 patch_set_latest.json，供前端 diff2html 渲染。
+def _patch_sets_dir(task_id: str) -> Path:
+    """返回 ``artifacts/<task_id>/patch_sets/`` 绝对路径（不保证存在）。"""
+    root = os.environ.get("HARNESS_ARTIFACTS_ROOT") or "./artifacts"
+    return Path(root) / task_id / "patch_sets"
+
+
+def _read_patch_set_file(path: Path) -> dict | None:
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _patch_set_summary(ps: dict) -> dict:
+    """从完整 patch_set 中抽出"列表展示用"的精简摘要（不含 diff 文本）。"""
+    files = ps.get("files") or []
+    return {
+        "round": ps.get("round"),
+        "is_rewind": ps.get("is_rewind", False),
+        "generated_at": ps.get("generated_at", ""),
+        "summary": ps.get("summary") or {},
+        "response_to_debugger": ps.get("response_to_debugger", ""),
+        "file_count": len(files),
+        "files": [
+            {
+                "path": f.get("path", ""),
+                "op": f.get("op", "modify"),
+                "added": f.get("added", 0),
+                "removed": f.get("removed", 0),
+            }
+            for f in files
+        ],
+    }
+
+
+@app.get("/api/tasks/{task_id}/patch-sets", response_model=list[dict])
+async def list_patch_sets(task_id: str):
+    """返回任务全部 patch 轮次的精简摘要（不含 diff 文本，供列表展示）。"""
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    d = _patch_sets_dir(task_id)
+    if not d.is_dir():
+        return []
+    out: list[dict] = []
+    for p in sorted(d.glob("round_*.json")):
+        ps = _read_patch_set_file(p)
+        if ps is None:
+            continue
+        out.append(_patch_set_summary(ps))
+    out.sort(key=lambda x: int(x.get("round") or 0))
+    return out
+
+
+@app.get("/api/tasks/{task_id}/patch-sets/latest", response_model=dict)
+async def get_latest_patch_set(task_id: str):
+    """返回最新一轮的完整 patch_set（含每文件 unified diff）。"""
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    root = os.environ.get("HARNESS_ARTIFACTS_ROOT") or "./artifacts"
+    latest = Path(root) / task_id / "patch_set_latest.json"
+    ps = _read_patch_set_file(latest)
+    if ps is None:
+        raise HTTPException(status_code=404, detail="尚无 patch_set（Generator 未跑过）")
+    return ps
+
+
+@app.get("/api/tasks/{task_id}/patch-sets/{round_no}", response_model=dict)
+async def get_patch_set_by_round(task_id: str, round_no: int):
+    """返回指定轮次的完整 patch_set（含每文件 unified diff）。"""
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    if round_no < 1:
+        raise HTTPException(status_code=400, detail="round 必须 ≥ 1")
+    target = _patch_sets_dir(task_id) / f"round_{round_no:03d}.json"
+    ps = _read_patch_set_file(target)
+    if ps is None:
+        raise HTTPException(status_code=404, detail=f"轮次 {round_no} 不存在")
+    return ps
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(

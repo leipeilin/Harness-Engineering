@@ -34,11 +34,11 @@
 {% for f in upstream_files %}- `{{ f.path }}` ({{ f.size }} B)
 {% endfor %}
 {% if src_files %}
-**已存在的源码文件**（rewind 场景下你需要**用相同 path 覆盖修复**这些文件，禁止新建带 task_id/时间戳前缀的"副本"）：
+**已存在的源码文件**（{% if debug_feedback is not none %}rewind 场景：src/ 目录**已不再被清空**，请把未改动的文件用 `op:"keep"` 标记，仅对真正需要改的写 `op:"modify"`、需要新增的写 `op:"add"`、需要删除的写 `op:"delete"`{% else %}请用相同 path 覆盖修复这些文件，禁止新建带 task_id/时间戳前缀的"副本"{% endif %}）：
 {% for f in src_files %}- `{{ f.path }}` ({{ f.size }} B)
 {% endfor %}
 {% else %}
-**已存在的源码文件**：（空 —— 当前是首次生成，或 rewind 后工作区已被 Orchestrator 清空，请生成完整的源码集合）
+**已存在的源码文件**：（空 —— 当前是首次生成，请生成完整的源码集合，每个文件用 `op:"add"`）
 {% endif %}
 {% if other_files %}
 **其它已落盘产物**（仅供了解上下文，不要去修改）：
@@ -82,13 +82,30 @@
     {
       "path": "src/hello.py",
       "kind": "source",
+      "op": "add",
       "content": "完整的 Python 源码（含 docstring、类型注解、必要的 import）"
+    },
+    {
+      "path": "src/utils.py",
+      "kind": "source",
+      "op": "keep",
+      "content": ""
     }
   ],
   "changes": "一段 Markdown 列表，描述本次变更做了什么（不含 '# CHANGES' 标题，由 Agent 拼）",
-  "reasoning": "可选：≤ 80 字的实现思路，调试用，可留空字符串"
+  "reasoning": "可选：≤ 80 字的实现思路，调试用，可留空字符串",
+  "response_to_debugger": "{% if debug_feedback is not none %}必填：用一段话说明针对 Debugger 反馈做了哪些具体修复（≤ 800 字）{% else %}留空字符串即可（本次不是 rewind）{% endif %}"
 }
 ```
+
+### op 字段语义（必读）
+- `op: "add"`     —— 新增文件，必须给完整 content；目标路径若已存在会被静默改判为 modify。
+- `op: "modify"`  —— 覆盖现有文件，必须给完整 content（**不是 patch**，永远给完整文件内容）。
+- `op: "keep"`    —— 保持现有文件不变；content 留空字符串。**rewind 场景下，未改动的文件必须显式 keep**，否则 CHANGES.md 会缺失对照。
+- `op: "delete"`  —— 删除现有文件；content 留空字符串。仅在该文件确实不再需要时使用。
+
+首次生成（无 rewind）时，所有产出文件都用 `op: "add"`。
+rewind 重生成时，**优先使用 `keep`，最小化改动范围**——不要为了"看起来在干活"而把无关文件全部 modify 一遍。
 
 ## 硬性约束
 ### 文件路径
@@ -122,5 +139,14 @@
 ### CHANGES 字段
 - 内容是 Markdown 列表正文（每条 `- ...`），描述**新增/修改了哪些文件、导出了什么公共函数、满足了哪条验收点**。
 - 至少 2 条。不要写"优化了代码"、"提高了可读性"这类主观项。
+
+{% if debug_feedback is not none %}
+### response_to_debugger 字段（rewind 必填）
+- 用一段话清楚说明针对 Debugger 的 `feedback_for_next_run` 你做了什么实际修改：
+  - 改了哪些文件、修复了什么具体问题（不要泛泛说"按要求修复"）
+  - 如果没改某个被点名的文件，请说明理由（例如"该问题来自上一轮误判，本次保持 keep"）
+  - 字数 ≤ 800，中文
+- 这个字段会被前端渲染给用户看，是"Generator 真的读懂了反馈"的唯一证据，**不允许糊弄**。
+{% endif %}
 
 ## 现在请输出 JSON。

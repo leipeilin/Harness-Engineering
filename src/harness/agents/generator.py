@@ -3,12 +3,22 @@
 - ``_act``：Stub 实现（Phase 0 原版），G3_Gen 产 hello.py + CHANGES.md，G4_LintBuild 产 build_report.json
 - ``_act_llm``：Phase 2b 引入，**只接管 G3_Gen**；G4_LintBuild 仍走 Stub（lint/build 不需要 LLM）
   产物 path 经 write_scope 白名单二次校验；任何越权文件一经发现直接丢弃（reason_chain 留痕）
+
+Phase 3（diff/patch 模式）：
+  Generator 输出 ``op`` 标记每文件的处置意图（keep / modify / add / delete）。
+  本地用 ``difflib.unified_diff`` 计算与上一轮的差异（0 token，永不 patch-apply 失败），
+  并把"补丁集合"序列化为 ``patch_set.json`` 落盘，供前端 diff2html 渲染、供审计回放。
+  rewind 场景下 src/ 不再被 Orchestrator 清空，Generator 应当只对真正需要修的文件
+  写 modify/add/delete，其余保持 keep —— 让 token 成本与变更范围都收敛到最小。
 """
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import re
+from datetime import datetime, timezone
+from pathlib import Path
 from textwrap import dedent
 
 from harness.agents.base import AgentContext, BaseAgent
@@ -122,20 +132,28 @@ class Generator(BaseAgent):
             response_schema=GeneratorOutput,
         )
 
-        # 路径白名单硬校验：只接纳 src/ 下的 .py 文件
-        accepted: list = []
+        # 路径白名单 + op 分类硬校验
+        # Phase 3 改造：每文件根据 op 决定处置；keep/delete 不需要 content。
+        # 兼容旧 schema：未提供 op 的视为 "modify"（pydantic 默认值已经是 modify）。
+        accepted: list[tuple[str, str, str]] = []  # (rel_path, op, content)
         dropped: list[str] = []
         seen_paths: set[str] = set()
         for f in llm_out.files:
             norm = _normalize_rel_path(f.path, ctx.task_id)
             if norm is None:
-                dropped.append(f.path)
+                dropped.append(f"{f.path} [path-illegal]")
                 continue
             if norm in seen_paths:
-                dropped.append(f.path)
+                dropped.append(f"{f.path} [duplicate]")
+                continue
+            op = (f.op or "modify").strip()
+            content = f.content or ""
+            # op=modify/add 必须有非空 content；否则丢弃
+            if op in ("modify", "add") and not content.strip():
+                dropped.append(f"{f.path} [empty-content-for-{op}]")
                 continue
             seen_paths.add(norm)
-            accepted.append((norm, f.content))
+            accepted.append((norm, op, content))
 
         if not accepted:
             # LLM 一个合法文件都没给 → Stub 兜底，确保下游不断链
@@ -144,20 +162,135 @@ class Generator(BaseAgent):
             )
             return self._act(msg, ctx)
 
+        # ── Phase 3：按 op 落盘 + 本地计算 unified diff ───────────
+        round_no = self._next_patch_round(ctx)
+        is_rewind = debug_feedback is not None
+        # 兼容旧路径（首次生成且无任何 op 标记）：按"全 add/modify"处理。
+        ops_summary = {"keep": 0, "modify": 0, "add": 0, "delete": 0, "skipped": 0}
+        patch_entries: list[dict] = []
         arts = []
-        for rel, content in accepted:
-            arts.append(self.write(ctx, rel, _ensure_trailing_newline(content)))
 
-        changes_md = _render_changes_md(ctx.task_id, accepted, llm_out.changes)
+        for rel, op, new_content in accepted:
+            target = ctx.task_dir / rel
+            old_content = target.read_text(encoding="utf-8") if target.exists() else None
+            new_content_norm = _ensure_trailing_newline(new_content) if op in ("modify", "add") else ""
+
+            entry: dict = {"path": rel, "op": op}
+
+            if op == "keep":
+                # 不写盘；统计上一轮内容大小供前端展示
+                ops_summary["keep"] += 1
+                if old_content is None:
+                    # LLM 标 keep 但工作区压根没有这个文件 —— 视为越权 / 笔误，丢弃
+                    ops_summary["keep"] -= 1
+                    ops_summary["skipped"] += 1
+                    dropped.append(f"{rel} [keep-but-not-exist]")
+                    continue
+                entry.update(
+                    added=0, removed=0,
+                    diff="",  # keep 没有 diff
+                    old_size=len(old_content),
+                    new_size=len(old_content),
+                )
+                patch_entries.append(entry)
+                continue
+
+            if op == "delete":
+                if old_content is None:
+                    ops_summary["skipped"] += 1
+                    dropped.append(f"{rel} [delete-but-not-exist]")
+                    continue
+                # 物理删除文件；保留对 artifact 表的旧记录用于审计
+                try:
+                    target.unlink()
+                except OSError as exc:
+                    logger.warning("delete failed: rel=%s err=%s", rel, exc)
+                    dropped.append(f"{rel} [delete-failed]")
+                    ops_summary["skipped"] += 1
+                    continue
+                ops_summary["delete"] += 1
+                diff_text = _render_unified_diff(rel, old_content, "")
+                entry.update(
+                    added=0,
+                    removed=old_content.count("\n"),
+                    diff=diff_text,
+                    old_size=len(old_content),
+                    new_size=0,
+                )
+                patch_entries.append(entry)
+                continue
+
+            # op == "modify" 或 "add"：实际落盘
+            if op == "modify" and old_content is None:
+                # LLM 标 modify 但工作区其实没有这个文件 → 当作 add 处理（容错）
+                op = "add"
+                entry["op"] = "add"
+            if op == "add" and old_content is not None:
+                # LLM 标 add 但已存在 → 静默改判 modify
+                op = "modify"
+                entry["op"] = "modify"
+
+            ref = self.write(ctx, rel, new_content_norm)
+            arts.append(ref)
+            ops_summary[op] += 1
+
+            base = old_content if old_content is not None else ""
+            diff_text = _render_unified_diff(rel, base, new_content_norm)
+            added, removed = _count_diff_lines(diff_text)
+            entry.update(
+                added=added,
+                removed=removed,
+                diff=diff_text,
+                old_size=len(base),
+                new_size=len(new_content_norm),
+            )
+            patch_entries.append(entry)
+
+        # ── 写 patch_set.json（即使无 diff 也写一份元数据，便于前端找轮次） ─
+        patch_set = {
+            "task_id": ctx.task_id,
+            "round": round_no,
+            "is_rewind": is_rewind,
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "summary": ops_summary,
+            "response_to_debugger": (llm_out.response_to_debugger or "").strip(),
+            "files": patch_entries,
+        }
+        # 双写：版本快照 + 当前指针
+        snapshot_rel = f"patch_sets/round_{round_no:03d}.json"
+        arts.append(
+            self.write(ctx, snapshot_rel, json.dumps(patch_set, ensure_ascii=False, indent=2))
+        )
+        arts.append(
+            self.write(
+                ctx,
+                "patch_set_latest.json",
+                json.dumps(patch_set, ensure_ascii=False, indent=2),
+            )
+        )
+
+        # CHANGES.md 兜底（与历史保持兼容）：仅把真正写盘的文件列入清单
+        written_for_changes = [(rel, op) for (rel, op, _c) in accepted if op in ("modify", "add")]
+        changes_md = _render_changes_md(ctx.task_id, written_for_changes, llm_out.changes)
         arts.append(self.write(ctx, "CHANGES.md", changes_md))
 
         reason_chain = [
             f"Generator(llm): 使用 tier={tier} 调用 DeepSeek，"
             f"tokens_in={cost.tokens_in}, tokens_out={cost.tokens_out}, "
             f"cache_hit={cost.cache_hit}, usd={cost.usd:.6f}",
-            f"Generator(llm): 落盘 {len(accepted)} 个源文件，{len(dropped)} 个路径越权被丢弃",
-            "Generator(llm): CHANGES.md 已落盘",
+            (
+                f"Generator(llm): patch round={round_no} rewind={is_rewind} "
+                f"keep={ops_summary['keep']} modify={ops_summary['modify']} "
+                f"add={ops_summary['add']} delete={ops_summary['delete']} "
+                f"skipped={ops_summary['skipped']} dropped={len(dropped)}"
+            ),
+            f"Generator(llm): 已写 {snapshot_rel} / patch_set_latest.json / CHANGES.md",
         ]
+        if is_rewind and patch_set["response_to_debugger"]:
+            reason_chain.append(
+                "Generator(llm): response_to_debugger="
+                + patch_set["response_to_debugger"][:160]
+            )
         if dropped:
             reason_chain.append(f"Generator(llm): 被丢弃的路径样例={dropped[:3]}")
 
@@ -261,6 +394,26 @@ class Generator(BaseAgent):
             out.append({"path": rel, "size": size, "category": category})
         return out
 
+    @staticmethod
+    def _next_patch_round(ctx: AgentContext) -> int:
+        """扫描 ``artifacts/<task_id>/patch_sets/`` 决定下一轮 patch 序号（从 1 起）。
+
+        round_001.json 是首次生成；rewind 后会写 round_002.json，依此类推。
+        目录不存在时返回 1。
+        """
+        d = ctx.task_dir / "patch_sets"
+        if not d.exists():
+            return 1
+        max_round = 0
+        for p in d.glob("round_*.json"):
+            try:
+                n = int(p.stem.split("_", 1)[1])
+            except (ValueError, IndexError):
+                continue
+            if n > max_round:
+                max_round = n
+        return max_round + 1
+
 
 # ── 模块级工具 ────────────────────────────────────────────
 _SAFE_SEG = re.compile(r"^[A-Za-z0-9_.\-]+$")
@@ -334,17 +487,69 @@ def _ensure_trailing_newline(text: str) -> str:
     return text
 
 
+def _render_unified_diff(rel_path: str, old_text: str, new_text: str) -> str:
+    """生成 git 风格的 unified diff（含 ``--- a/...`` ``+++ b/...`` 头）。
+
+    - 始终用 LF 分行；保留尾部换行
+    - n=3 上下文（与 git/patch 一致）
+    - 空 diff（两端完全相同）时返回 ``""``
+    """
+    old_lines = old_text.splitlines(keepends=True)
+    new_lines = new_text.splitlines(keepends=True)
+    diff = list(
+        difflib.unified_diff(
+            old_lines,
+            new_lines,
+            fromfile=f"a/{rel_path}",
+            tofile=f"b/{rel_path}",
+            n=3,
+        )
+    )
+    if not diff:
+        return ""
+    # 末尾保证换行，方便前端解析
+    text = "".join(diff)
+    if not text.endswith("\n"):
+        text += "\n"
+    return text
+
+
+def _count_diff_lines(diff_text: str) -> tuple[int, int]:
+    """统计 unified diff 中的 +/- 行数（忽略 +++ / --- 文件头与 hunk 头）。"""
+    added = 0
+    removed = 0
+    for line in diff_text.splitlines():
+        if line.startswith("+++") or line.startswith("---") or line.startswith("@@"):
+            continue
+        if line.startswith("+"):
+            added += 1
+        elif line.startswith("-"):
+            removed += 1
+    return added, removed
+
+
 def _render_changes_md(task_id: str, accepted: list, changes_body: str) -> str:
-    """把 LLM 给的 changes 正文拼出最终 CHANGES.md（含标题与文件清单兜底）。"""
+    """把 LLM 给的 changes 正文拼出最终 CHANGES.md（含标题与文件清单兜底）。
+
+    ``accepted`` 元素既兼容 ``(rel, content)``（旧调用）也兼容 ``(rel, op)``（Phase 3）。
+    """
     body = (changes_body or "").strip()
-    # 如果 LLM 忘了给文件清单，自动补一行
     lines: list[str] = ["# CHANGES", ""]
     if body:
         lines.append(body)
         lines.append("")
     lines.append("## 产出文件")
-    for rel, _ in accepted:
-        lines.append(f"- `{rel}`")
+    for item in accepted:
+        if isinstance(item, tuple) and len(item) >= 2:
+            rel = item[0]
+            second = item[1]
+            # 第二位若是 op 字符串（短小），就一并标注
+            if isinstance(second, str) and second in ("modify", "add", "delete", "keep"):
+                lines.append(f"- `{rel}` ({second})")
+            else:
+                lines.append(f"- `{rel}`")
+        else:
+            lines.append(f"- `{item}`")
     lines.append("")
     lines.append(f"task_id: {task_id}")
     lines.append("")

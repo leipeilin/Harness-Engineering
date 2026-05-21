@@ -15,6 +15,7 @@ must_write:
   - src/*.py
   - CHANGES.md
   - build_report.json
+  - patch_set_latest.json
 may_block_when:
   - "spec 缺少 contract: 块或 interfaces 不可解析"
 must_escalate_to_pm_when: []
@@ -26,3 +27,5 @@ write_scope:
   - "artifacts/<task_id>/src/"
   - "artifacts/<task_id>/CHANGES.md"
   - "artifacts/<task_id>/build_report.json"
+  - "artifacts/<task_id>/patch_sets/"
+  - "artifacts/<task_id>/patch_set_latest.json"

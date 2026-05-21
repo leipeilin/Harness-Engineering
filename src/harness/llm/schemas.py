@@ -202,20 +202,40 @@ class ArchitectOutput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-# ── Generator 输出（Phase 2b） ──────────────────────────────
+# ── Generator 输出（Phase 2b / Phase 3 diff-mode） ──────────
 # 设计要点：
 # - 支持多文件产出，每个文件给相对路径 + 完整内容
 # - 路径白名单由 Agent 端做硬校验（必须落在 write_scope 内），LLM 只给"意图"
 # - CHANGES 独立字段，避免 LLM 把 CHANGES 和源码揉进同一个文件列表
 # - 每个 file.kind ∈ {source, other}，source 用于 Python 源码（以后可扩展到 docs）
+# - Phase 3：增加 op 字段标记本次对该文件的处置意图，配合"diff/patch"模式：
+#     keep   = 不修改（等价于沿用上一轮，content 可空）
+#     modify = 覆盖现有文件（必须给 content）
+#     add    = 新增文件（必须给 content）
+#     delete = 删除文件（content 可空）
+#   首次生成（无 rewind）时 LLM 通常直接全部填 add；rewind 后 LLM 应当只对真正
+#   需要改的文件写 modify/add/delete，其余保持 keep，让落盘做最小变更。
+#   为兼容旧 prompt/旧测试，op 默认 "modify"。
+# - response_to_debugger：仅在 rewind 场景下要求 LLM 用一段话说明"针对反馈做了哪些
+#   具体修改"。无 debug_feedback 时可留空字符串。
 _REL_PATH_PATTERN = r"^[A-Za-z0-9_./\-]+$"
+_GENERATOR_OP_PATTERN = r"^(keep|modify|add|delete)$"
 
 class GeneratorFile(BaseModel):
     """Generator 产出的单个文件。"""
 
     path: str = Field(..., pattern=_REL_PATH_PATTERN, max_length=200)
     kind: str = Field(default="source", pattern=r"^(source|other)$")
-    content: str = Field(..., min_length=1)
+    op: str = Field(
+        default="modify",
+        pattern=_GENERATOR_OP_PATTERN,
+        description=(
+            "本次对该文件的处置意图：keep=不动 / modify=覆盖现有 / "
+            "add=新增 / delete=删除。首次生成可全部填 add；rewind 时未改动的文件应填 keep。"
+        ),
+    )
+    # op=keep / delete 时 content 可空；其它情况 Agent 端会硬校验非空。
+    content: str = Field(default="")
 
     model_config = ConfigDict(extra="forbid")
 
@@ -225,6 +245,14 @@ class GeneratorOutput(BaseModel):
     files: list[GeneratorFile] = Field(..., min_length=1)
     changes: str = Field(..., min_length=1, description="CHANGES.md 的正文（不含标题）")
     reasoning: str = Field(default="", description="LLM 的简短实现思路（调试用）")
+    response_to_debugger: str = Field(
+        default="",
+        max_length=800,
+        description=(
+            "rewind 场景下必填：用一段话说明针对 Debugger 反馈做了哪些具体修复，"
+            "≤ 800 字，让用户看得见 Generator 是否真的『读懂了』反馈。无 debug_feedback 时留空。"
+        ),
+    )
 
     model_config = ConfigDict(extra="forbid")
 

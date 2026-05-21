@@ -82,10 +82,15 @@ MAX_REWIND_PER_GATE = 3
 LOOP_THRESHOLD = 3
 
 # B1 修复：rewind 到指定 Gate 时需要清理的工作区"目录"（避免上一轮残留产物影响 Reviewer 复扫）
+# Phase 3 改造（diff/patch 模式）：
+#   原本 rewind_to=G3_Gen 时会一次性 rmtree src/ + tests/，让 Generator 全量重写。
+#   这种做法 token 成本翻倍，且可能把上一轮已经正确的文件改坏。
+#   现在 G3_Gen 不再清空源码目录——Generator 通过 op=keep/modify/add/delete 做最小变更。
+#   G2_Arch 仍然清空：架构层面 rewind 通常意味着技术栈/目录布局都要重做，沿用旧文件反而危险。
 # key = rewind_to 目标 Gate；value = 相对 ``artifacts/<task_id>/`` 的目录列表
 # 注意：不要清 spec.md/interfaces.yaml/impl_plan.md 等上游契约（rewind 不会回到那一段）
 REWIND_CLEAN_DIRS: dict[str, tuple[str, ...]] = {
-    "G3_Gen": ("src", "tests"),  # 回退到 Generator 时清空源码与测试目录，让本轮成为唯一真相
+    # G3_Gen: ()  —— Phase 3 起不再清空 src/tests，由 Generator 增量改
     "G2_Arch": ("src", "tests"),  # 回到 Arch 时同样清掉所有实现产物
 }
 
