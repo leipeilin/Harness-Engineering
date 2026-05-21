@@ -243,4 +243,84 @@ def test_runner_collects_uuid_prefixed_files(task_dir: Path):
 def test_parse_counts_variants(summary: str, expected: dict):
     counts = _parse_pytest_counts(summary)
     for k, v in expected.items():
-        assert counts[k] == v
+        assert counts.get(k) == v, f"{k} 应={v}，实际 {counts.get(k)}"
+
+
+# ── 8. C4：常规 from import 通过沙箱 conftest 工作 ──────────
+def test_runner_supports_plain_from_import(task_dir: Path):
+    """C4 修复：sandbox conftest 把 src/ 加进 sys.path，
+    LLM 写 `from <module> import ...` 不再需要 importlib.util 黑魔法。
+    """
+    # 写一个被测源码（合法 module 名，无 uuid）
+    (task_dir / "src" / "hello.py").write_text(
+        dedent(
+            """
+            def greet(name: str) -> dict:
+                return {"greeting": f"Hello {name}"}
+            """
+        ),
+        encoding="utf-8",
+    )
+    # 用普通 from import 写测试（不再 importlib.util）
+    (task_dir / "tests" / "test_hello.py").write_text(
+        dedent(
+            """
+            from hello import greet
+
+            def test_greet_returns_greeting():
+                result = greet("World")
+                assert result["greeting"] == "Hello World"
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_pytest_with_coverage(task_dir=task_dir)
+
+    assert result.status == "ok", f"应为 ok，实际 {result.status}（{result.warnings}）"
+    assert result.passed == 1
+    assert result.failed == 0
+
+
+def test_runner_collects_test_prefix_files(task_dir: Path):
+    """C4 修复：放宽 python_files 让 test_*.py 也能被收集（pytest 默认行为）。"""
+    (task_dir / "src" / "calc.py").write_text(
+        "def add(a, b): return a + b\n", encoding="utf-8"
+    )
+    (task_dir / "tests" / "test_calc.py").write_text(
+        dedent(
+            """
+            from calc import add
+
+            def test_add():
+                assert add(1, 2) == 3
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_pytest_with_coverage(task_dir=task_dir)
+    assert result.status == "ok"
+    assert result.passed == 1
+
+
+def test_runner_collects_suffix_test_files(task_dir: Path):
+    """C4 修复：放宽 python_files 让 *_test.py 也能被收集。"""
+    (task_dir / "src" / "util.py").write_text(
+        "def double(x): return x * 2\n", encoding="utf-8"
+    )
+    (task_dir / "tests" / "util_test.py").write_text(
+        dedent(
+            """
+            from util import double
+
+            def test_double():
+                assert double(3) == 6
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    result = run_pytest_with_coverage(task_dir=task_dir)
+    assert result.status == "ok"
+    assert result.passed == 1

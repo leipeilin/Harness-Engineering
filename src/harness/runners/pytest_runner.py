@@ -251,18 +251,36 @@ def run_pytest_with_coverage(
 
 
 # ── 辅助 ──────────────────────────────────────────────────
+# C4 修复：放宽 python_files 以兼容 impl_plan.md 推荐的命名规范（test_*.py / *_test.py），
+# 同时保留旧的 *_test_*.py 兼容 walking-skeleton 历史任务。
 _SANDBOX_INI_CONTENT = """[pytest]
 testpaths = tests
-python_files = *_test_*.py
+python_files = test_*.py *_test.py *_test_*.py
 python_classes = Test*
 python_functions = test_*
 """
 
-_SANDBOX_CONFTEST = '''"""Auto-generated conftest for task sandbox (Phase 2e-2)。
+# C4 修复：sandbox conftest 自动把 task_dir/src 插入 sys.path，
+# 让 LLM 生成的 `from <module> import ...` 写法可直接生效，
+# 不再依赖 importlib.util 黑魔法（虽然历史样板仍然兼容）。
+_SANDBOX_CONFTEST = '''"""Auto-generated conftest for task sandbox (C4)。
 
-阻断向上搜寻项目根 pyproject.toml 的 pytest 配置；
-也避免被项目根的 conftest（如有）影响。
+职责：
+1. 阻断向上搜寻项目根 pyproject.toml 的 pytest 配置；
+2. 把 ``<task_dir>/src/`` 与 ``<task_dir>`` 加入 ``sys.path``，
+   让测试代码能以 ``from <module> import ...`` 风格 import 被测源码，
+   无需写 importlib.util 样板。
 """
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+for _candidate in (_HERE / "src", _HERE):
+    p = str(_candidate)
+    if _candidate.is_dir() and p not in sys.path:
+        sys.path.insert(0, p)
 '''
 
 

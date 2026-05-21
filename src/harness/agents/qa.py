@@ -153,6 +153,7 @@ class QA(BaseAgent):
             changes_md=changes_md or "(missing)",
             impl_plan_md=impl_plan_md or "(当前任务未提供 impl_plan.md)",
             source_files=source_files,
+            workspace_tree=_render_workspace_tree(ctx.task_dir),
             coverage_threshold=threshold,
             import_hint=import_hint,
         )
@@ -368,12 +369,12 @@ def _load_taskcard_title(ctx: AgentContext) -> str | None:
 
 
 def _collect_source_files(ctx: AgentContext) -> list[dict[str, str]]:
-    """收集 src/ 下所有源码文件；每项同时带文件名给 prompt 用。
+    """收集 src/ 下所有源码文件；每项同时带文件名、Python module 名给 prompt 用。
 
-    注意：MVP 任务目录里的源码文件名形如 ``<task_id>_hello.py``，含短横线与纯
-    数字开头，**不是合法 Python 模块名**。测试代码不能 ``import <file_stem>``，
-    必须用 ``importlib.util.spec_from_file_location`` 动态加载。prompt 里会把
-    这个样板固定下来。
+    C4 修复：添加 ``module`` 字段（如 ``hello`` / ``api.users``），
+    让 LLM 优先写 ``from <module> import ...``；只有文件名本身不是
+    合法 Python module（包含 uuid / 短横线 / 以数字开头等）时才退位
+    到 importlib.util 样板。
     """
     src_dir = ctx.task_dir / "src"
     if not src_dir.exists():
@@ -392,11 +393,20 @@ def _collect_source_files(ctx: AgentContext) -> list[dict[str, str]]:
         if len(content) > MAX_CHARS:
             content = content[:MAX_CHARS] + "\n# ... (truncated) ..."
         rel_path = f"src/{f.relative_to(src_dir).as_posix()}"
+        # 推导合法 Python module 名（仅限 .py）；non-py 文件不填 module
+        module_name = ""
+        if f.suffix == ".py":
+            stem = f.relative_to(src_dir).with_suffix("").as_posix()
+            # 合法要求：段都是 Python 标识符（首位非数字，只含字母/数字/下划线）
+            parts = stem.split("/")
+            if all(p.isidentifier() for p in parts):
+                module_name = ".".join(parts)
         out.append(
             {
                 "path": rel_path,
                 "content": content,
                 "file_name": f.name,
+                "module": module_name,
             }
         )
     return out
@@ -411,6 +421,47 @@ _SOURCE_EXTENSIONS: set[str] = {
     ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp",
     ".sh", ".bash", ".rb", ".php",
 }
+
+
+def _render_workspace_tree(task_dir, *, max_entries: int = 80) -> str:
+    """渲染 task_dir 下的工作区文件树（仅参考用），帮助 QA 理解模块拓扑。
+
+    C4 修复：QA 之前只看到 src/ 的内容，看不到上下文目录结构（如多模块项目里
+    src/api/ + src/models/ 的层级），导致 import 路径推测出错。这里把全工作区
+    都列出来（含 tests/、reports 等），最多 ``max_entries`` 条，超出截断。
+    """
+    if not task_dir.exists():
+        return "(task_dir 不存在)"
+
+    items: list[str] = []
+    skip_names = {"__pycache__", ".coverage", "pytest.ini", "conftest.py"}
+    for p in sorted(task_dir.rglob("*")):
+        if p.name in skip_names:
+            continue
+        try:
+            rel = p.relative_to(task_dir).as_posix()
+        except ValueError:
+            continue
+        if any(seg in skip_names for seg in rel.split("/")):
+            continue
+        if p.is_dir():
+            items.append(f"{rel}/")
+        else:
+            try:
+                size = p.stat().st_size
+            except OSError:
+                size = 0
+            items.append(f"{rel}  ({size} B)")
+        if len(items) >= max_entries:
+            break
+
+    if not items:
+        return "(空工作区)"
+    suffix = ""
+    total = sum(1 for _ in task_dir.rglob("*"))
+    if total > len(items):
+        suffix = f"\n... ({total - len(items)} more entries truncated)"
+    return "\n".join(items) + suffix
 
 
 def _render_test_report_md(
