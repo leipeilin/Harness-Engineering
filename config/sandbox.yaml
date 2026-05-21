@@ -1,0 +1,72 @@
+# Sandbox 子系统配置（Phase P1）
+#
+# 本文件不是契约校验对象（不在 contract.schema.json 范围内），由 SandboxConfig
+# loader 解析；缺失时使用代码侧默认值。
+#
+# 优先级：env > 本文件 > 代码默认。
+
+sandbox:
+  # 总开关。设为 false 时 G7_5_Sandbox 直接放行（runtime.json 标 disabled）。
+  # env: HARNESS_SANDBOX_ENABLED=0|1
+  enabled: true
+
+  # 隔离方案：subprocess（默认） / docker
+  # docker 需要本机有 daemon；不可用时 facade 自动 fallback 到 subprocess。
+  # env: HARNESS_SANDBOX_ISOLATION=subprocess|docker
+  isolation: subprocess
+
+  # 资源限额（subprocess 仅 Linux 强制；macOS 仅靠 wall_timeout 兜底）
+  cpu_limit: 1.0
+  mem_limit_mb: 512
+  disk_limit_mb: 200
+
+  # 时间预算
+  wall_timeout_sec: 60
+  cold_start_budget_sec: 30
+
+  # ENV_FAIL 类失败的本地重试上限（不进 LLM）
+  # env: HARNESS_SANDBOX_MAX_ENV_RETRIES=N
+  max_env_retries: 2
+
+  # 是否把 sandbox 自愈循环计入 task cost（决策点 4：计入）
+  count_in_task_cost: true
+
+  # 网络策略（仅 docker 生效，P1 默认无网；P2 改为白名单）
+  network_mode: none
+
+  # 健康探活路径（HTTP 类运行时使用）；可被任务级 runtime_kind.txt 同目录的
+  # ``probe_path.txt`` 覆盖
+  default_probe_path: "/"
+
+  # 期望状态码集合（HTTP 类）
+  expected_status: [200, 301, 302]
+
+  # 启动命令模板：按 RuntimeKind 选；entrypoint_cmd 中 "{port}" 占位由 runner 替换
+  entrypoint_templates:
+    python_http:
+      - "python"
+      - "-m"
+      - "uvicorn"
+      - "src.app:app"
+      - "--host"
+      - "127.0.0.1"
+      - "--port"
+      - "{port}"
+    python_cli:
+      - "python"
+      - "-m"
+      - "src"
+    node_vite:
+      - "npx"
+      - "vite"
+      - "--host"
+      - "127.0.0.1"
+      - "--port"
+      - "{port}"
+    static_html:
+      - "python"
+      - "-m"
+      - "http.server"
+      - "{port}"
+      - "--directory"
+      - "src"

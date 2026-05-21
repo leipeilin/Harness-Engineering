@@ -35,14 +35,16 @@ def test_main_path_reaches_g8(iso_env):
     assert task.current_gate == "G8_Deliver"
 
     events = repo.list_events(task_id)
-    # 需求 8.1 ⑤：≥ 18 条（9 Gate × {enter, exit}）
-    assert len(events) >= 18
+    # P1：10-Gate（含 G7_5_Sandbox）；每 Gate {enter, exit} 共 ≥ 20 条
+    assert len(events) >= 20
 
     kinds = [e.kind for e in events]
-    assert kinds.count("gate_enter") == 9
-    assert kinds.count("gate_exit") == 9
-    assert kinds.count("agent_start") == 8
-    assert kinds.count("agent_end") == 8
+    assert kinds.count("gate_enter") == 10
+    assert kinds.count("gate_exit") == 10
+    # G7_5_Sandbox 不调 LLM，但仍写 agent_start/agent_end 事件（agent='Sandbox'）
+    # 主路径上写事件的总数 = 8 个 LLM Agent + 1 个 Sandbox 工具型 = 9
+    assert kinds.count("agent_start") == 9
+    assert kinds.count("agent_end") == 9
     assert "task_init" in kinds
     assert "task_final" in kinds
 

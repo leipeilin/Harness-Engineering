@@ -4,6 +4,7 @@ import type {
   LLMCall,
   PatchSet,
   PatchSetSummary,
+  RuntimeReport,
   SSEMessage,
   SpecRevision,
   Task,
@@ -115,6 +116,14 @@ export const api = {
     http<PatchSet>(`/api/tasks/${taskId}/patch-sets/latest`),
   getPatchSetByRound: (taskId: string, round: number) =>
     http<PatchSet>(`/api/tasks/${taskId}/patch-sets/${round}`),
+
+  // P1：Sandbox runtime
+  getLatestRuntime: (taskId: string) =>
+    http<RuntimeReport>(`/api/tasks/${taskId}/runtime/latest`),
+  getRuntimeLog: (taskId: string, tail: number = 16384) =>
+    http<{ task_id: string; size: number; content: string }>(
+      `/api/tasks/${taskId}/runtime/log?tail=${tail}`,
+    ),
 };
 
 // ─────────────── SSE 客户端（带自动重连 + 取消） ───────────────

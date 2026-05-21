@@ -1057,6 +1057,54 @@ async def get_patch_set_by_round(task_id: str, round_no: int):
     return ps
 
 
+# ── P1：Sandbox runtime 查询接口 ───────────────────────────
+# 任务跑完 G7_5_Sandbox 后会落 ``runtime.json`` + ``runtime_log.txt`` 到 task_dir。
+# 前端 RuntimeCard 据此展示运行状态、preview_url、日志尾部等信息。
+def _task_artifacts_dir(task_id: str) -> Path:
+    root = os.environ.get("HARNESS_ARTIFACTS_ROOT") or "./artifacts"
+    return Path(root) / task_id
+
+
+@app.get("/api/tasks/{task_id}/runtime/latest", response_model=dict)
+async def get_latest_runtime(task_id: str):
+    """返回任务最近一次沙箱运行的结构化结果。
+
+    ``runtime.json`` 不存在（任务尚未跑到 G7_5_Sandbox 或 sandbox.enabled=false 跳过）
+    时返回 404，让前端走"尚无 runtime"占位态。
+    """
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    rt_path = _task_artifacts_dir(task_id) / "runtime.json"
+    if not rt_path.is_file():
+        raise HTTPException(status_code=404, detail="尚无 runtime（沙箱未运行过）")
+    try:
+        return json.loads(rt_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail=f"runtime.json 无法解析：{exc}") from exc
+
+
+@app.get("/api/tasks/{task_id}/runtime/log", response_model=dict)
+async def get_runtime_log(task_id: str, tail: int = 16384):
+    """返回 ``runtime_log.txt`` 的尾部（默认 16KB）。
+
+    P1 阶段不做 SSE 流式推送：runtime 启动+探活窗口本身就只有秒级，全文件返回足够；
+    后续 P2 加 keep-alive 模式时再升级为 SSE。
+    """
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    log_path = _task_artifacts_dir(task_id) / "runtime_log.txt"
+    if not log_path.is_file():
+        raise HTTPException(status_code=404, detail="尚无 runtime_log.txt")
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"runtime_log.txt 读取失败：{exc}") from exc
+    tail = max(1024, min(int(tail or 16384), 256 * 1024))
+    if len(text) > tail:
+        text = "# ...(head truncated)...\n" + text[-tail:]
+    return {"task_id": task_id, "size": len(text), "content": text}
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(

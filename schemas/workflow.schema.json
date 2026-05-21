@@ -13,12 +13,12 @@
     },
     "stages": {
       "type": "array",
-      "minItems": 9,
+      "minItems": 10,
       "items": { "$ref": "#/$defs/stage" }
     },
     "forward_edges": {
       "type": "array",
-      "minItems": 8,
+      "minItems": 9,
       "items": { "$ref": "#/$defs/edge" }
     },
     "rewind_edges": {
@@ -33,7 +33,8 @@
   "$defs": {
     "gateId": {
       "type": "string",
-      "pattern": "^G[0-8]_[A-Za-z][A-Za-z0-9]*$"
+      "description": "Gate id；主阶段形如 G3_Gen；半阶段形如 G7_5_Sandbox（位于 G7 与 G8 之间，便于未来扩展不破坏主路径叙事）。",
+      "pattern": "^G[0-8](_[0-9])?_[A-Za-z][A-Za-z0-9]*$"
     },
     "agentName": {
       "type": "string",

@@ -6,6 +6,7 @@ import { GATE_DEFS } from "@/types";
 import MarkdownView from "./MarkdownView.vue";
 import SpecCard from "./SpecCard.vue";
 import PatchSetCard from "./PatchSetCard.vue";
+import RuntimeCard from "./RuntimeCard.vue";
 
 const store = useTaskStore();
 const { messages, currentTask, loadingTask } = storeToRefs(store);
@@ -196,6 +197,12 @@ const isEmpty = computed(() => !currentTask.value && messages.value.length === 0
           <PatchSetCard
             v-else-if="m.card.type === 'patch_set'"
             :patch-set="m.card.patchSet"
+          />
+
+          <!-- 沙箱运行卡（P1） -->
+          <RuntimeCard
+            v-else-if="m.card.type === 'runtime'"
+            :runtime="m.card.runtime"
           />
 
           <!-- Gate 进度卡（仅 started 显示，避免重复） -->

@@ -1,0 +1,15 @@
+# Python HTTP 服务沙箱（P1 骨架，未启用）
+# 渲染时变量：python_version, port
+FROM python:{{ python_version | default('3.12') }}-slim
+
+WORKDIR /app
+COPY src/ /app/src/
+COPY requirements.txt /tmp/requirements.txt
+RUN if [ -s /tmp/requirements.txt ]; then pip install --no-cache-dir -r /tmp/requirements.txt; fi
+
+ENV PYTHONPATH=/app/src:/app
+ENV PYTHONUNBUFFERED=1
+EXPOSE {{ port | default(8000) }}
+
+# entrypoint 由 SandboxRunRequest.entrypoint_cmd 注入（占位 {port} 由 facade 替换）
+CMD ["python", "-m", "uvicorn", "src.app:app", "--host", "0.0.0.0", "--port", "{{ port | default(8000) }}"]

@@ -135,6 +135,44 @@ export interface PatchSet extends PatchSetSummary {
   files: PatchEntry[];      // 详情接口含 diff 文本
 }
 
+// P1：沙箱运行报告（后端 RuntimeReport 输出的 runtime.json）
+export type SandboxFailureClass =
+  | "ok"
+  | "env_fail"
+  | "boot_fail"
+  | "runtime_business_err"
+  | "disabled"
+  | "unsupported";
+
+export type SandboxRuntimeKind =
+  | "python_http"
+  | "python_cli"
+  | "node_vite"
+  | "static_html"
+  | "unknown";
+
+export interface RuntimeReport {
+  failure_class: SandboxFailureClass;
+  runtime_kind: SandboxRuntimeKind;
+  isolation: string;
+  port: number | null;
+  preview_url: string | null;
+  probe_path: string;
+  probe_status_code: number | null;
+  pid: number | null;
+  container_id: string | null;
+  exit_code: number | null;
+  duration_sec: number;
+  env_retry_count: number;
+  cpu_limit: number;
+  mem_limit_mb: number;
+  wall_timeout_sec: number;
+  log_tail: string;
+  error_message: string;
+  diagnostics: string[];
+  debugger_hint: string;
+}
+
 // SSE 推送的消息类型（联合类型，覆盖 server.py 中所有分支）
 export type SSEMessage =
   | { type: "event"; seq: number; kind: string; gate: string | null; agent: string | null; payload: Record<string, unknown>; created_at: string }
@@ -202,6 +240,7 @@ export interface CardMessage extends BaseMessage {
         summary?: FailureSummary | null;
       }
     | { type: "patch_set"; patchSet: PatchSet }
+    | { type: "runtime"; runtime: RuntimeReport }
     | { type: "gate_progress"; gate: string; status: "started" | "completed" };
 }
 export type ChatMessage = TextMessage | CardMessage;

@@ -1,0 +1,13 @@
+# Python CLI 沙箱（P1 骨架，未启用）
+FROM python:{{ python_version | default('3.12') }}-slim
+
+WORKDIR /app
+COPY src/ /app/src/
+COPY requirements.txt /tmp/requirements.txt
+RUN if [ -s /tmp/requirements.txt ]; then pip install --no-cache-dir -r /tmp/requirements.txt; fi
+
+ENV PYTHONPATH=/app/src:/app
+ENV PYTHONUNBUFFERED=1
+
+# CLI 模式：单次执行后退出；entrypoint 由 facade 注入
+CMD ["python", "-m", "src"]

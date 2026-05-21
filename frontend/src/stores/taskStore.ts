@@ -8,6 +8,7 @@ import type {
   GlobalStats,
   PatchSet,
   PatchSetSummary,
+  RuntimeReport,
   SpecRevision,
   Task,
   TaskEvent,
@@ -66,6 +67,11 @@ export const useTaskStore = defineStore("task", () => {
   // patchSetCache：按 round 缓存完整 patch_set（含 diff 文本），供卡片点开后渲染使用
   const patchSetSummaries = ref<PatchSetSummary[]>([]);
   const patchSetCache = reactive<Map<number, PatchSet>>(new Map());
+
+  // P1：Sandbox runtime 报告（G7_5_Sandbox 产出）
+  // 在选中任务时拉一次；sandbox agent_end 后重拉。
+  // log_tail 已在 RuntimeReport 里顺带，绝大多数场景不需额外拉 /runtime/log。
+  const latestRuntime = ref<RuntimeReport | null>(null);
 
   // 异步标志
   const submitting = ref(false);
@@ -274,6 +280,17 @@ export const useTaskStore = defineStore("task", () => {
       });
     }
 
+    // 7) P1：Sandbox runtime 卡片（只插一张，展示最近一次运行结果）
+    if (latestRuntime.value) {
+      // ts 插在 task.updated_at 上，略加 1ms 避免与其它卡同时间戳冲突
+      out.push({
+        id: `runtime-${t.id}-${latestRuntime.value.failure_class}`,
+        role: "card",
+        ts: (Date.parse(t.updated_at) || Date.now()) + 5,
+        card: { type: "runtime", runtime: latestRuntime.value },
+      });
+    }
+
     // 按时间排序（同时间戳保持插入顺序）
     return out.sort((a, b) => a.ts - b.ts);
   });
@@ -338,6 +355,7 @@ export const useTaskStore = defineStore("task", () => {
     viewingRevisionVersion.value = null;
     patchSetSummaries.value = [];
     patchSetCache.clear();
+    latestRuntime.value = null;
     lastSpecKey = null;
     try {
       const t = await api.getTask(taskId);
@@ -352,6 +370,8 @@ export const useTaskStore = defineStore("task", () => {
       }
       // Phase 3：加载 patch_set 摘要（任何运行过的任务都可能有）
       await loadPatchSetSummaries();
+      // P1：加载最近一次 sandbox runtime（404 是常态，多数任务还没跑到 G7_5）
+      await loadLatestRuntime();
       // 启动 SSE
       startStream(taskId);
     } catch (e: any) {
@@ -450,6 +470,24 @@ export const useTaskStore = defineStore("task", () => {
     } catch (e: any) {
       console.warn("loadPatchSetByRound failed", round, e);
       return null;
+    }
+  }
+
+  // ───────────── Sandbox runtime（P1）─────────────
+  /** 拉一下 sandbox 运行报告；接口 404 是常态（未跑到 G7_5_Sandbox）。 */
+  async function loadLatestRuntime() {
+    const t = currentTask.value;
+    if (!t) return;
+    try {
+      const r = await api.getLatestRuntime(t.id);
+      latestRuntime.value = r;
+    } catch (e: any) {
+      // 404 就清空；其他错误也不阅读错误，sandbox 是辅助能力不该阻断 UI
+      if (e?.status === 404) {
+        latestRuntime.value = null;
+      } else {
+        console.debug("loadLatestRuntime:", e);
+      }
     }
   }
 
@@ -632,6 +670,7 @@ export const useTaskStore = defineStore("task", () => {
     viewingRevisionVersion.value = null;
     patchSetSummaries.value = [];
     patchSetCache.clear();
+    latestRuntime.value = null;
     optimisticUserMsgs.value = [];
     lastError.value = null;
     lastSpecKey = null;
@@ -685,6 +724,15 @@ export const useTaskStore = defineStore("task", () => {
           // 防抖：让其它 SSE 也合并到 800ms 内
           window.setTimeout(() => {
             loadPatchSetSummaries();
+          }, 200);
+        }
+        // P1：Sandbox 跑完一轮 → 重拉 runtime
+        if (
+          (k === "agent_end" || k === "agent.completed") &&
+          msg.agent === "Sandbox"
+        ) {
+          window.setTimeout(() => {
+            loadLatestRuntime();
           }, 200);
         }
         // agent_* / log / 其它事件：仅追加 event 到流，不触发 task 重新 GET
@@ -753,6 +801,9 @@ export const useTaskStore = defineStore("task", () => {
     // Phase 3: PatchSet
     patchSetSummaries,
     loadPatchSetByRound,
+    // P1: Sandbox runtime
+    latestRuntime,
+    loadLatestRuntime,
   };
 });
 

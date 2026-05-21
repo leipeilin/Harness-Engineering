@@ -100,6 +100,22 @@ stages:
     pass_criteria:
       - verdict=PASS 且 coverage 达标（MVP stub 固定 PASS）
 
+  - id: G7_5_Sandbox
+    title: 沙箱运行与预览
+    # 说明：本 Gate 为“工具型”Gate，Orchestrator 会在 engine.py 中走专用分支、直接调用 sandbox
+    # 子系统（src/harness/sandbox/）而不调用 LLM Agent。default_owner=Observer 仅是 schema 要求的
+    # 名义归属（Observer 语义上是“观测者”，与“运行预览”贴近）；
+    # 实际当前 Gate 运行逻辑不走 Observer 的 LLM 调用。
+    default_owner: Observer
+    required_artifacts:
+      - test_report.md
+    produced_artifacts:
+      - runtime.json
+      - runtime_log.txt
+    pass_criteria:
+      - sandbox 启动成功且 HTTP 探活成功（或进程在预期时间内保持运行）
+      - runtime.json 记录 status、port、preview_url、错误分类等结构化信息
+
   - id: G8_Deliver
     title: 交付
     default_owner: Observer
@@ -135,8 +151,11 @@ forward_edges:
     to: G7_Test
     when: "security pass"
   - from: G7_Test
-    to: G8_Deliver
+    to: G7_5_Sandbox
     when: "qa pass"
+  - from: G7_5_Sandbox
+    to: G8_Deliver
+    when: "sandbox runtime ok"
 
 # ── 跨阶段回退（Phase 2g：Debugger 自愈回路） ──────────────
 # 语义：当某 Gate 的批准类 Agent 给出 verdict=FAIL 时，Orchestrator 会调度一次
@@ -155,6 +174,9 @@ rewind_edges:
   - from: G7_Test
     to: G3_Gen
     when: "qa/coverage fail → regenerate code"
+  - from: G7_5_Sandbox
+    to: G3_Gen
+    when: "sandbox boot/runtime fail → regenerate code"
 
 # ── 冲突裁决（MVP 留空） ───────────────────────────────────
 conflict_rules: []

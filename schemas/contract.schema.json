@@ -39,7 +39,7 @@
       "minItems": 0,
       "items": {
         "type": "string",
-        "pattern": "^G[0-8]_[A-Za-z][A-Za-z0-9]*$"
+        "pattern": "^G[0-8](_[0-9])?_[A-Za-z][A-Za-z0-9]*$"
       }
     },
     "must_read": {

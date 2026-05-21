@@ -1,0 +1,12 @@
+# Node + Vite 沙箱（P1 骨架，未启用；P4 真正使用）
+FROM node:{{ node_version | default('20-alpine') }}
+
+WORKDIR /app
+COPY package.json /app/package.json
+COPY src/ /app/src/
+RUN if [ -f /app/package-lock.json ]; then npm ci; else npm install; fi
+
+EXPOSE {{ port | default(5173) }}
+
+# vite 默认监听 5173；--host 0.0.0.0 让外部能访问
+CMD ["npx", "vite", "--host", "0.0.0.0", "--port", "{{ port | default(5173) }}"]

@@ -57,6 +57,11 @@ from harness.orchestrator.recovery import (
     classify_failure,
     load_recovery_config,
 )
+from harness.sandbox import (
+    FailureClass as SandboxFailureClass,
+    RuntimeReport,
+    run_sandbox_for_task,
+)
 from harness.storage import db as db_mod
 from harness.storage import repo
 from harness.storage.db import session_scope
@@ -70,7 +75,7 @@ APPROVAL_AGENTS = {"Architect", "CodeReviewer", "SecurityReviewer", "QA"}
 REVIEW_AGENTS = {"Architect"}
 
 # Phase 2g：允许触发 Debugger 旁路的 Gate（仅代码层失败值得 rewind）
-DEBUGGER_ELIGIBLE_GATES = {"G4_LintBuild", "G5_Review", "G6_Security", "G7_Test"}
+DEBUGGER_ELIGIBLE_GATES = {"G4_LintBuild", "G5_Review", "G6_Security", "G7_Test", "G7_5_Sandbox"}
 
 # 每个 Gate 最多被 rewind 回来重跑的次数（方案 P）。
 # **注意**：这是 fallback 默认值；实际生效的取值优先来自
@@ -105,6 +110,8 @@ REWIND_CLEAN_FILES: dict[str, tuple[str, ...]] = {
         "review_report_security.md", # G6_Security
         "test_report.md",            # G7_Test
         "coverage_report.json",      # G7_Test
+        "runtime.json",              # G7_5_Sandbox
+        "runtime_log.txt",           # G7_5_Sandbox
         "delivery_report.md",        # G8_Deliver（一般不会出现，但保险）
         # 注意：debug_report.md **不**放进来——它是当前 rewind 的决策依据，
         # 必须保留到任务终结，下一次 Debugger 决策会自动覆写它。
@@ -115,6 +122,8 @@ REWIND_CLEAN_FILES: dict[str, tuple[str, ...]] = {
         "review_report_security.md",
         "test_report.md",
         "coverage_report.json",
+        "runtime.json",
+        "runtime_log.txt",
         "delivery_report.md",
         # Arch 自身的产物允许保留，由下一轮 Architect 决定是否覆写
     ),
@@ -681,16 +690,21 @@ class Orchestrator:
                 self._fail(task_id, f"UNKNOWN_STAGE:{next_gate}")
                 return
             agent_name = stage.get("default_owner")
-            try:
-                outcome = self._run_agent_for_stage(task_id, agent_name, next_gate)
-            except _BudgetExceededSignal as sig:
-                # BudgetExceededError 已在 _run_agent_for_stage 包装成信号抛出
-                self._fail(
-                    task_id,
-                    f"BUDGET_EXCEEDED:{agent_name}@{next_gate} "
-                    f"used=${sig.used_usd:.4f}/budget=${sig.budget_usd:.4f}",
-                )
-                return
+            # P1：G7_5_Sandbox 走专用分支（不调 LLM Agent，直接调 sandbox 子系统）
+            # default_owner=Observer 仅为 schema 合规；实际不会调 Observer 的 LLM。
+            if next_gate == "G7_5_Sandbox":
+                outcome = self._run_sandbox_for_stage(task_id, next_gate)
+            else:
+                try:
+                    outcome = self._run_agent_for_stage(task_id, agent_name, next_gate)
+                except _BudgetExceededSignal as sig:
+                    # BudgetExceededError 已在 _run_agent_for_stage 包装成信号抛出
+                    self._fail(
+                        task_id,
+                        f"BUDGET_EXCEEDED:{agent_name}@{next_gate} "
+                        f"used=${sig.used_usd:.4f}/budget=${sig.budget_usd:.4f}",
+                    )
+                    return
 
             # state_hash 连续相同检测：Agent 什么都没做就返回 ok，疑似死循环
             if outcome.kind == "ok" and self._detect_stuck_state(task_id, agent_name, next_gate):
@@ -958,7 +972,97 @@ class Orchestrator:
             return None
         return dict(result.metrics or {})
 
-    # ── 内部：调度单个 Agent ─────────────────────────────────
+    # ── 内部：调度单个 Agent ─────────────────────────
+    def _run_sandbox_for_stage(self, task_id: str, gate: str) -> RunOutcome:
+        """P1：G7_5_Sandbox 专用调度分支（不调 LLM Agent）。
+
+        调用 :func:`harness.sandbox.run_sandbox_for_task` 跑一轮沙箱，根据
+        :class:`RuntimeReport.failure_class` 决定返回什么 :class:`RunOutcome`：
+
+        - ``OK`` / ``DISABLED`` / ``UNSUPPORTED``  → ``ok``、进入下一 Gate
+        - ``ENV_FAIL``（facade 已本地 retry 耗尽） → ``approvable_fail`` 走 Debugger
+        - ``BOOT_FAIL`` / ``RUNTIME_BUSINESS_ERR`` → ``approvable_fail`` 走 Debugger
+
+        同时落 agent_start / agent_end 事件以保证事件流贴近其他 Gate 的形式
+        （但 agent_name 固定为 ``Sandbox`` 以表明这是工具型 Gate）。
+        """
+        owner = "Sandbox"
+        repo.append_event(task_id, "agent_start", gate=gate, agent=owner)
+
+        task_dir = self._art_root() / task_id
+        try:
+            report: RuntimeReport = run_sandbox_for_task(
+                task_id=task_id, task_dir=task_dir,
+            )
+        except Exception as exc:  # 极端兑底：facade 本身抛出
+            logger.exception("sandbox facade crashed: task=%s gate=%s", task_id, gate)
+            repo.append_event(
+                task_id,
+                "agent_end",
+                gate=gate,
+                agent=owner,
+                payload={
+                    "status": "fail",
+                    "reason_chain": [f"sandbox crashed: {exc}"],
+                },
+            )
+            return RunOutcome(
+                kind="approvable_fail",
+                reason=f"SANDBOX_CRASH:{exc}",
+                reason_chain=[f"sandbox facade crashed: {exc}"],
+            )
+
+        # agent_end 事件：把 runtime 结论以结构化形式写入供审计
+        ok_status = "ok" if (report.ok or report.failure_class in (
+            SandboxFailureClass.DISABLED.value,
+            SandboxFailureClass.UNSUPPORTED.value,
+        )) else "fail"
+        repo.append_event(
+            task_id,
+            "agent_end",
+            gate=gate,
+            agent=owner,
+            payload={
+                "status": ok_status,
+                "failure_class": report.failure_class,
+                "runtime_kind": report.runtime_kind,
+                "isolation": report.isolation,
+                "port": report.port,
+                "preview_url": report.preview_url,
+                "probe_status_code": report.probe_status_code,
+                "env_retry_count": report.env_retry_count,
+                "duration_sec": report.duration_sec,
+                "error_message": report.error_message,
+            },
+        )
+
+        # 路由判定
+        if report.failure_class in (
+            SandboxFailureClass.OK.value,
+            SandboxFailureClass.DISABLED.value,
+            SandboxFailureClass.UNSUPPORTED.value,
+        ):
+            return RunOutcome(kind="ok")
+
+        # 以上以外都是需要 Debugger 介入的失败（env_fail 已被 facade 本地 retry 耗尽）
+        # 将 runtime_log 尾部与 debugger_hint 注入 reason_chain，供 Debugger prompt 取用
+        chain: list[str] = [
+            f"Sandbox failure_class={report.failure_class}",
+            f"Sandbox error_message={report.error_message}",
+        ]
+        if report.debugger_hint:
+            chain.append(f"Sandbox hint={report.debugger_hint}")
+        if report.log_tail:
+            # 限长一点避免 Debugger prompt 过长
+            chain.append("Sandbox log_tail (last 2KB):\n" + report.log_tail[-2048:])
+
+        return RunOutcome(
+            kind="approvable_fail",
+            reason=f"SANDBOX_FAIL:{report.failure_class}",
+            reason_chain=chain,
+        )
+
+    # ── 内部：调度单个 Agent ─────────────────────────
     def _run_agent_for_stage(
         self, task_id: str, agent_name: str, gate: str
     ) -> RunOutcome:

@@ -429,7 +429,7 @@ class DebuggerOutput(BaseModel):
 
     rewind_to: str = Field(
         ...,
-        pattern=r"^G[0-8]_[A-Za-z][A-Za-z0-9]*$",
+        pattern=r"^G[0-8](_[0-9])?_[A-Za-z][A-Za-z0-9]*$",
         description="建议回退到的 Gate id，必须命中 workflow.rewind_edges 白名单",
     )
     failure_category: str = Field(

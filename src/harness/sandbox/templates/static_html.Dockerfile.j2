@@ -1,0 +1,8 @@
+# 静态站点沙箱（P1 骨架，未启用）
+# 用 nginx 起一份静态站点；index.html 放在 src/ 下
+FROM nginx:{{ nginx_version | default('1.27-alpine') }}
+
+COPY src/ /usr/share/nginx/html/
+EXPOSE {{ port | default(80) }}
+
+# nginx 自带的入口已 OK；如需变更端口，由 facade 注入 -p 映射
