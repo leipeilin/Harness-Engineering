@@ -94,6 +94,7 @@ class SecurityReviewer(BaseAgent):
     def _act_llm(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         review_md = _safe_read(ctx, "review_report.md")
         changes_md = _safe_read(ctx, "CHANGES.md")
+        impl_plan_md = _safe_read(ctx, "impl_plan.md")
         source_files = _collect_source_files(ctx)
 
         if not source_files:
@@ -109,6 +110,7 @@ class SecurityReviewer(BaseAgent):
             title=taskcard_title,
             changes_md=changes_md or "(missing)",
             review_report_md=review_md or "(missing)",
+            impl_plan_md=impl_plan_md or "(当前任务未提供 impl_plan.md)",
             source_files=source_files,
             error_codes=error_codes,
         )

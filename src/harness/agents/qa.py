@@ -126,6 +126,7 @@ class QA(BaseAgent):
         spec_md = _safe_read(ctx, "spec.md")
         interfaces_yaml = _safe_read(ctx, "interfaces.yaml")
         changes_md = _safe_read(ctx, "CHANGES.md")
+        impl_plan_md = _safe_read(ctx, "impl_plan.md")
         source_files = _collect_source_files(ctx)
 
         if not source_files or not spec_md:
@@ -150,6 +151,7 @@ class QA(BaseAgent):
             spec_md=spec_md,
             interfaces_yaml=interfaces_yaml or "(missing)",
             changes_md=changes_md or "(missing)",
+            impl_plan_md=impl_plan_md or "(当前任务未提供 impl_plan.md)",
             source_files=source_files,
             coverage_threshold=threshold,
             import_hint=import_hint,

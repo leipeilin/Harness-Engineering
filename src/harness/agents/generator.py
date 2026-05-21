@@ -79,6 +79,9 @@ class Generator(BaseAgent):
             # 上游契约缺失 → 走 Stub 兜底（不调 LLM 省 token）
             return self._act(msg, ctx)
 
+        # C3：impl_plan.md 可能不存在（旧任务/Stub Architect），缺失时给空字符串占位。
+        impl_plan_md = self._load_impl_plan(ctx)
+
         taskcard = self._load_taskcard(ctx) or {}
         taskcard_title = taskcard.get("title") or ctx.task_id
         acceptance_criteria = taskcard.get("acceptance_criteria") or []
@@ -100,6 +103,7 @@ class Generator(BaseAgent):
             title=taskcard_title,
             spec_md=spec_md,
             interfaces_yaml=interfaces_yaml,
+            impl_plan_md=impl_plan_md,
             write_scope=write_scope,
             acceptance_criteria=acceptance_criteria,
             debug_feedback=debug_feedback,
@@ -193,6 +197,17 @@ class Generator(BaseAgent):
             )
         except Exception:
             return None, None
+
+    @staticmethod
+    def _load_impl_plan(ctx: AgentContext) -> str:
+        """读取 impl_plan.md；不存在时返回提示占位串（向后兼容旧任务）。"""
+        path = ctx.task_dir / "impl_plan.md"
+        if not path.exists():
+            return "(当前任务未提供 impl_plan.md，请根据 spec/interfaces 自行推导技术选型与目录布局。)"
+        try:
+            return path.read_text(encoding="utf-8")
+        except Exception:
+            return "(impl_plan.md 读取失败，请根据 spec/interfaces 自行推导。)"
 
     @staticmethod
     def _load_taskcard(ctx: AgentContext) -> dict | None:

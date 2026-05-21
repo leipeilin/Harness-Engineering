@@ -202,12 +202,19 @@ def test_debugger_stub_returns_rewind_decision(iso_env):
     """Phase 2g：Debugger Stub 路径应产出 debug_report.md 并在 metrics 里返回 rewind_to。"""
     art_root, task_id = iso_env
     c = _contracts()["debugger"]
-    # 先建 CHANGES.md 以满足 must_read
+    # 先建 CHANGES.md + impl_plan.md 以满足 must_read
     repo.write_artifact(
         task_id=task_id,
         rel_path="CHANGES.md",
         data=b"# stub",
         owner_agent="Generator",
+        root=art_root,
+    )
+    repo.write_artifact(
+        task_id=task_id,
+        rel_path="impl_plan.md",
+        data="# Implementation Plan\n## 技术栈\n- Python 3.11 stdlib\n".encode("utf-8"),
+        owner_agent="Architect",
         root=art_root,
     )
     # payload 带上失败上下文（模拟 Orchestrator 旁路调用）

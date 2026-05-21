@@ -67,6 +67,9 @@ def qa_ctx(temp_env, tmp_path):
     )
     (ctx.task_dir / "interfaces.yaml").write_text("version: 1\n", encoding="utf-8")
     (ctx.task_dir / "CHANGES.md").write_text("# CHANGES", encoding="utf-8")
+    (ctx.task_dir / "impl_plan.md").write_text(
+        "# Implementation Plan\n## 技术栈\n- Python 3.11 stdlib\n", encoding="utf-8"
+    )
     (ctx.task_dir / "src").mkdir(parents=True, exist_ok=True)
     (ctx.task_dir / "src" / f"{task_id}_hello.py").write_text(
         dedent(

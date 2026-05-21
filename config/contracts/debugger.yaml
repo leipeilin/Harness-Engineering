@@ -13,6 +13,7 @@ model_tier: medium
 bound_stages: []
 must_read:
   - CHANGES.md
+  - impl_plan.md
 must_write:
   - debug_report.md
 may_block_when:

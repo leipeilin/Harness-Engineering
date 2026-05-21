@@ -6,6 +6,7 @@ bound_stages:
 must_read:
   - CHANGES.md
   - review_report.md
+  - impl_plan.md
 must_write:
   - review_report_security.md
 may_block_when:

@@ -79,6 +79,10 @@ def reviewer_ctx(temp_env, tmp_path):
         "# CHANGES\n- 新增 hello() 返回 {'greeting': 'Hello World'}\n",
         encoding="utf-8",
     )
+    (ctx.task_dir / "impl_plan.md").write_text(
+        "# Implementation Plan\n## 技术栈\n- Python 3.11 stdlib\n",
+        encoding="utf-8",
+    )
     (ctx.task_dir / "src").mkdir(parents=True, exist_ok=True)
     (ctx.task_dir / "src" / f"{task_id}_hello.py").write_text(
         '"""FR-01-hello impl."""\n\n\n'

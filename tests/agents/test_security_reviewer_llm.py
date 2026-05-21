@@ -56,10 +56,13 @@ def sec_ctx(temp_env, tmp_path):
         contract=contract,
     )
     ctx.task_dir.mkdir(parents=True, exist_ok=True)
-    # must_read: CHANGES.md + review_report.md
+    # must_read: CHANGES.md + review_report.md + impl_plan.md
     (ctx.task_dir / "CHANGES.md").write_text("# CHANGES\n- hello()", encoding="utf-8")
     (ctx.task_dir / "review_report.md").write_text(
         "# Code Review Report\n- verdict: PASS\n", encoding="utf-8"
+    )
+    (ctx.task_dir / "impl_plan.md").write_text(
+        "# Implementation Plan\n## 技术栈\n- Python 3.11 stdlib\n", encoding="utf-8"
     )
     (ctx.task_dir / "src").mkdir(parents=True, exist_ok=True)
     (ctx.task_dir / "src" / f"{task_id}_hello.py").write_text(

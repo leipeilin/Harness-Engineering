@@ -99,6 +99,9 @@ def generator_ctx(temp_env, tmp_path):
     }
     (ctx.task_dir / "spec.md").write_text(spec_md, encoding="utf-8")
     (ctx.task_dir / "interfaces.yaml").write_text(interfaces_yaml, encoding="utf-8")
+    (ctx.task_dir / "impl_plan.md").write_text(
+        "# Implementation Plan\n## 技术栈\n- Python 3.11 stdlib\n", encoding="utf-8"
+    )
     (ctx.task_dir / "taskcard.json").write_text(
         json.dumps(taskcard, ensure_ascii=False, indent=2), encoding="utf-8"
     )

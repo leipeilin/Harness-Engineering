@@ -109,6 +109,7 @@ class Debugger(BaseAgent):
 
         rewind_whitelist = _load_rewind_whitelist()
         artifacts_digest = _build_artifacts_digest(ctx.task_dir)
+        impl_plan_md = _read_impl_plan(ctx.task_dir)
 
         user_prompt = render(
             "debugger",
@@ -118,6 +119,7 @@ class Debugger(BaseAgent):
             failure_reason=failure_reason,
             reason_chain=reason_chain or ["(上游未提供 reason_chain)"],
             artifacts_digest=artifacts_digest,
+            impl_plan_md=impl_plan_md,
             rewind_whitelist=rewind_whitelist,
             attempts_so_far=attempts_so_far,
         )
@@ -224,6 +226,17 @@ def _render_report(
         {feedback}
         """
     )
+
+
+def _read_impl_plan(task_dir: Path) -> str:
+    """读取 impl_plan.md；缺失时给出兜底文本，避免下游模板引用失败。"""
+    path = task_dir / "impl_plan.md"
+    if not path.exists():
+        return "(当前任务未提供 impl_plan.md，请按 reason_chain / artifacts 自行推断技术栈与目录布局。)"
+    try:
+        return path.read_text(encoding="utf-8")
+    except Exception:
+        return "(impl_plan.md 读取失败，请按 reason_chain 自行推断。)"
 
 
 def _load_rewind_whitelist() -> list[dict[str, str]]:
