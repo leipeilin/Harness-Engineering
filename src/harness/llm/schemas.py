@@ -96,12 +96,108 @@ class ArchitectFeasibility(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# ── 实现蓝图（impl_plan）──────────────────────────────────
+# 设计要点（C2 改造）：
+# - Architect 不再只给"接口契约"，而是把"怎么实现"也钉死，作为下游 Agent
+#   共同遵循的 Single Source of Truth，避免每个 Agent 凭经验各自臆测。
+# - 字段都是字符串/列表，便于 Markdown 渲染 + 下游 LLM 直读 prompt。
+class ArchitectModuleSpec(BaseModel):
+    """实现蓝图中的单个模块描述。"""
+
+    path: str = Field(
+        ...,
+        min_length=1,
+        max_length=200,
+        description="相对工作区根的文件路径，如 'src/main.py' 或 'src/api/hello.py'",
+    )
+    role: str = Field(
+        ...,
+        min_length=1,
+        max_length=200,
+        description="一句话描述本模块职责，如 '应用入口与路由注册' / 'hello 端点处理函数'",
+    )
+    key_apis: list[str] = Field(
+        default_factory=list,
+        description="本模块对外暴露的关键函数/类签名（≤5 条），可空",
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ArchitectImplPlan(BaseModel):
+    """实现蓝图：技术栈 / 目录布局 / 命名规范 / 错误码映射 / 依赖清单。
+
+    所有下游 Agent（Generator / CodeReviewer / SecurityReviewer / QA / Debugger）
+    都会读取本文件，作为统一的实现规范。
+    """
+
+    language: str = Field(
+        ..., min_length=1, max_length=40,
+        description="主语言，如 'Python' / 'TypeScript'",
+    )
+    language_version: str = Field(
+        default="", max_length=40,
+        description="语言版本，如 '3.11' / '5.4'",
+    )
+    framework: str = Field(
+        ..., min_length=1, max_length=80,
+        description="主框架，如 'FastAPI' / 'Express' / 'Vue 3'。无框架时填 'stdlib'",
+    )
+    framework_version: str = Field(
+        default="", max_length=40,
+        description="框架版本，如 '0.115'",
+    )
+    directory_layout: str = Field(
+        ..., min_length=1, max_length=2000,
+        description=(
+            "目录树（多行字符串），用 ASCII 缩进表示，如：\n"
+            "src/\n  __init__.py\n  main.py\n  api/\n    hello.py"
+        ),
+    )
+    modules: list[ArchitectModuleSpec] = Field(
+        ..., min_length=1, max_length=20,
+        description="关键模块清单，至少 1 个，至多 20 个",
+    )
+    naming_convention: str = Field(
+        ..., min_length=1, max_length=600,
+        description=(
+            "命名规范：包/模块/函数/类/常量分别用什么风格；文件名是否含 task_id；"
+            "测试文件命名等。多行字符串。"
+        ),
+    )
+    error_mapping: list[dict[str, str]] = Field(
+        default_factory=list,
+        description=(
+            "错误码 → HTTP status 的映射，如 [{code: 'E_VALIDATION_ERROR', "
+            "http: '422', impl: 'raise HTTPException(status_code=422, ...)'}]"
+        ),
+    )
+    dependencies: list[str] = Field(
+        default_factory=list,
+        description="第三方依赖清单（带版本号约束），如 'fastapi>=0.115,<1.0'",
+    )
+    notes: str = Field(
+        default="", max_length=1000,
+        description="任何额外的实现备注（如部署形态、运行命令等）",
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class ArchitectOutput(BaseModel):
     """Architect 的 LLM 输出结构。"""
 
     overview: str = Field(..., min_length=1, max_length=600)
     frs: list[ArchitectFR] = Field(..., min_length=1)
     feasibility: ArchitectFeasibility
+    impl_plan: ArchitectImplPlan = Field(
+        ...,
+        description=(
+            "实现蓝图：钉死技术栈/目录布局/命名规范/错误码映射/依赖清单，"
+            "供下游 Generator/CodeReviewer/SecurityReviewer/QA 共同遵循，"
+            "避免每个 Agent 各自臆测。"
+        ),
+    )
     design_notes: str = Field(default="")
 
     model_config = ConfigDict(extra="forbid")

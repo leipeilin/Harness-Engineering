@@ -9,6 +9,7 @@ must_write:
   - spec.md
   - interfaces.yaml
   - feasibility.md
+  - impl_plan.md
 may_block_when:
   - "可行性四维任一维度 FAIL"
   - "taskcard 的 write_scope 与需求不自洽"
@@ -21,3 +22,4 @@ write_scope:
   - "artifacts/<task_id>/spec.md"
   - "artifacts/<task_id>/interfaces.yaml"
   - "artifacts/<task_id>/feasibility.md"
+  - "artifacts/<task_id>/impl_plan.md"

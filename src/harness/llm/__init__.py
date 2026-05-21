@@ -29,6 +29,8 @@ from harness.llm.errors import (
 from harness.llm.schemas import (
     ArchitectFeasibility,
     ArchitectFR,
+    ArchitectImplPlan,
+    ArchitectModuleSpec,
     ArchitectOutput,
     CachedResponse,
     CodeReviewFinding,
@@ -61,6 +63,8 @@ __all__ = [
     "PlannerOutput",
     "ArchitectFR",
     "ArchitectFeasibility",
+    "ArchitectImplPlan",
+    "ArchitectModuleSpec",
     "ArchitectOutput",
     "GeneratorFile",
     "GeneratorOutput",

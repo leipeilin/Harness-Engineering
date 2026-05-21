@@ -1,7 +1,7 @@
 """Phase 2a: Architect `_act_llm` 单元测试。
 
 覆盖：
-  1) happy path：LLM 返回合法 JSON → spec.md / interfaces.yaml / feasibility.md 三件套字段正确
+1) happy path：LLM 返回合法 JSON → spec.md / interfaces.yaml / feasibility.md / impl_plan.md 四件套字段正确
   2) feasibility 含 FAIL → verdict=FAIL，但仍落盘（下游 Gatekeeper 决定是否阻断）
   3) fallback=stub：LLM 调用抛错 → BaseAgent.run 自动回退 Stub，仍产出三件套
   4) spec.md 能通过 scripts/validate_spec.py（作为 LLM 产物合规性的硬回归）
@@ -141,6 +141,30 @@ def _sample_llm_payload(fail_dim: str | None = None) -> dict[str, Any]:
             }
         ],
         "feasibility": feasibility,
+        "impl_plan": {
+            "language": "Python",
+            "language_version": "3.11",
+            "framework": "stdlib",
+            "framework_version": "",
+            "directory_layout": "src/\n  __init__.py\n  hello.py",
+            "modules": [
+                {
+                    "path": "src/hello.py",
+                    "role": "hello 端点处理函数",
+                    "key_apis": ["def hello(name: str) -> dict[str, str]"],
+                }
+            ],
+            "naming_convention": "文件名 snake_case，禁止嵌入 task_id；类 UpperCamel；函数 snake_case。",
+            "error_mapping": [
+                {
+                    "code": "E_VALIDATION_ERROR",
+                    "http": "422",
+                    "impl": "raise ValueError",
+                }
+            ],
+            "dependencies": [],
+            "notes": "",
+        },
         "design_notes": "",
     }
 
@@ -156,7 +180,7 @@ def test_architect_llm_happy_path(architect_ctx):
     assert result.status == "needs_review"
     assert result.verdict == "PASS"
     paths = {a.path for a in result.artifacts}
-    assert paths == {"spec.md", "interfaces.yaml", "feasibility.md"}
+    assert paths == {"spec.md", "interfaces.yaml", "feasibility.md", "impl_plan.md"}
 
     # spec.md 内容正确性：标题、contract 块字段、四维摘要都在
     spec_text = (ctx.task_dir / "spec.md").read_text("utf-8")
@@ -234,7 +258,8 @@ def test_architect_llm_fallback_to_stub_on_error(architect_ctx, monkeypatch):
     assert result.status == "ok"
     assert result.verdict == "PASS"
     paths = {a.path for a in result.artifacts}
-    assert paths == {"spec.md", "interfaces.yaml", "feasibility.md"}
+    # fallback 走 stub 路径，也会产出 impl_plan.md
+    assert paths == {"spec.md", "interfaces.yaml", "feasibility.md", "impl_plan.md"}
     # Stub 版 spec 的 fr_id 写死是 FR-99-hello（可作 Stub 证据）
     spec_text = (ctx.task_dir / "spec.md").read_text("utf-8")
     assert "FR-99-hello" in spec_text
@@ -329,3 +354,64 @@ def test_architect_prompt_renders_error_decision_table(architect_ctx):
     # ⑤ output 命名约束：禁止 stdout 等传输词
     assert "stdout" in prompt  # 禁用词列表里会出现
     assert "业务语义词" in prompt
+
+
+# ── C2：Architect 输出实现蓝图 impl_plan.md ──────────────────
+def test_architect_llm_emits_impl_plan_with_required_sections(architect_ctx):
+    """LLM 路径产出的 impl_plan.md 必须含技术栈/目录布局/模块/命名规范五大段。"""
+    agent, ctx, msg = architect_ctx
+    _inject_completion(_fake_fn(_sample_llm_payload(), tokens_in=400, tokens_out=240))
+
+    result = agent.run(msg, ctx)
+
+    paths = {a.path for a in result.artifacts}
+    assert "impl_plan.md" in paths, "LLM 路径必须落盘 impl_plan.md"
+
+    plan_text = (ctx.task_dir / "impl_plan.md").read_text("utf-8")
+    # 标题
+    assert plan_text.startswith("# Implementation Plan"), "应有顶级标题"
+    # 五大段都在
+    for section in ("## 技术栈", "## 目录布局", "## 关键模块", "## 命名规范"):
+        assert section in plan_text, f"impl_plan.md 缺少必需段落 {section}"
+    # 技术栈：mock 用 Python + stdlib
+    assert "Python" in plan_text
+    assert "stdlib" in plan_text
+    # 模块清单：mock 给了 src/hello.py
+    assert "src/hello.py" in plan_text
+    # 命名规范应明确禁止 task_id 嵌入
+    assert "task_id" in plan_text
+
+
+def test_architect_stub_also_emits_impl_plan(architect_ctx):
+    """Stub 路径下也必须产出 impl_plan.md（向后兼容下游 must_read）。"""
+    agent, ref_ctx, _ = architect_ctx
+    from harness.agents.base import AgentContext
+    from harness.contracts.hemcp import new_message
+    import json as _json
+
+    new_task_id = "stub-task-impl-plan"
+    artifacts_root = ref_ctx.artifacts_root
+    ctx2 = AgentContext(
+        task_id=new_task_id,
+        gate="G2_Arch",
+        artifacts_root=artifacts_root,
+        contract=agent.contract,
+    )
+    ctx2.task_dir.mkdir(parents=True, exist_ok=True)
+    (ctx2.task_dir / "taskcard.json").write_text(
+        _json.dumps({"title": "stub", "requirement_digest": "x"}),
+        encoding="utf-8",
+    )
+    msg = new_message(
+        from_="Orchestrator",
+        to="Architect",
+        gate="G2_Arch",
+        intent="execute",
+    )
+
+    result = agent._act(msg, ctx2)
+
+    paths = {a.path for a in result.artifacts}
+    assert "impl_plan.md" in paths
+    plan_text = (ctx2.task_dir / "impl_plan.md").read_text("utf-8")
+    assert "Implementation Plan" in plan_text

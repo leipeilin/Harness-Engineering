@@ -21,7 +21,7 @@ from harness.agents.base import AgentContext, BaseAgent
 from harness.agents.prompts import render
 from harness.contracts.hemcp import AgentResult, HEMessage
 from harness.contracts.states import AgentStatus, Verdict
-from harness.llm import ArchitectOutput, call_llm
+from harness.llm import ArchitectOutput, ArchitectImplPlan, call_llm
 from harness.storage import repo as storage_repo
 
 _SYSTEM_PROMPT = (
@@ -147,29 +147,63 @@ FEASIBILITY_MD = dedent(
     """
 )
 
+# Stub 路径下的最小 impl_plan，与 SPEC_TEMPLATE 描述的 hello 端点一致
+IMPL_PLAN_STUB_MD = dedent(
+    """\
+    # Implementation Plan
+
+    本文档是下游 Agent 的唯一实现蓝图，所有技术选型/目录布局/命名规范以本文为准。
+
+    ## 技术栈
+    - 语言：Python 3.11
+    - 框架：stdlib（walking skeleton，不引入 web 框架）
+
+    ## 目录布局
+    ```
+    src/
+      __init__.py
+      hello.py
+    ```
+
+    ## 关键模块
+    - `src/hello.py`：hello 端点处理函数。
+      - 关键 API：`def hello(name: str) -> dict[str, str]`
+
+    ## 命名规范
+    - 文件名全小写 + 下划线；**不**在文件名里嵌入 task_id。
+    - 函数名与类型提示遵循 PEP 8。
+
+    ## 错误码 → HTTP 映射
+    - `E_VALIDATION_ERROR` → 422
+
+    ## 依赖清单
+    - 无（仅 stdlib）
+    """
+)
+
 
 class Architect(BaseAgent):
     name = "Architect"
 
-    # ── Stub 路径 ────────────────────────────────────────────────
+    # ── Stub 路径 ─────────────────────────────────
     def _act(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         spec_text = SPEC_TEMPLATE.format(task_id=ctx.task_id)
         arts = [
             self.write(ctx, "spec.md", spec_text),
             self.write(ctx, "interfaces.yaml", INTERFACES_YAML),
             self.write(ctx, "feasibility.md", FEASIBILITY_MD),
+            self.write(ctx, "impl_plan.md", IMPL_PLAN_STUB_MD),
         ]
         return AgentResult(
             status=AgentStatus.OK,
             verdict=Verdict.PASS,
             artifacts=arts,
             reason_chain=[
-                "Architect(stub): 已基于 taskcard 产出 spec.md / interfaces.yaml / feasibility.md",
+                "Architect(stub): 已基于 taskcard 产出 spec.md / interfaces.yaml / feasibility.md / impl_plan.md",
                 "Architect(stub): feasibility 四维全 PASS",
             ],
             next_hint="Generator 按 interfaces 生成代码",
         )
-
     # ── LLM 路径 ────────────────────────────────────────────────
     def _act_llm(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         taskcard = self._load_taskcard(ctx)
@@ -213,11 +247,13 @@ class Architect(BaseAgent):
         spec_text = self._render_spec_md(ctx.task_id, llm_out)
         interfaces_text = self._render_interfaces_yaml(llm_out)
         feasibility_text = self._render_feasibility_md(llm_out)
+        impl_plan_text = self._render_impl_plan_md(ctx.task_id, llm_out.impl_plan)
 
         arts = [
             self.write(ctx, "spec.md", spec_text),
             self.write(ctx, "interfaces.yaml", interfaces_text),
             self.write(ctx, "feasibility.md", feasibility_text),
+            self.write(ctx, "impl_plan.md", impl_plan_text),
         ]
 
         # 创建 spec 版本记录（用于历史版本管理和人工审阅）
@@ -372,6 +408,76 @@ class Architect(BaseAgent):
         for dim, verdict, note in rows:
             lines.append(f"| {dim} | {verdict} | {note or '-'} |")
         lines.append("")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _render_impl_plan_md(task_id: str, plan: ArchitectImplPlan) -> str:
+        """将 impl_plan 渲染为 impl_plan.md。
+
+        下游 Agent 会以原文形式读取本文件，请保证可读性与结构一致。
+        """
+        lines: list[str] = []
+        lines.append(f"# Implementation Plan —— {task_id}")
+        lines.append("")
+        lines.append("本文档是下游 Agent（Generator / CodeReviewer / SecurityReviewer / QA / Debugger）")
+        lines.append("的实现蓝图与唯一可信源。所有技术选型、目录布局、命名规范、错误码映射")
+        lines.append("均以本文为准，禁止各自臆测。")
+        lines.append("")
+
+        lines.append("## 技术栈")
+        lang_line = f"- 语言：{plan.language}"
+        if plan.language_version:
+            lang_line += f" {plan.language_version}"
+        lines.append(lang_line)
+        fw_line = f"- 框架：{plan.framework}"
+        if plan.framework_version:
+            fw_line += f" {plan.framework_version}"
+        lines.append(fw_line)
+        lines.append("")
+
+        lines.append("## 目录布局")
+        lines.append("```")
+        lines.append(plan.directory_layout.rstrip())
+        lines.append("```")
+        lines.append("")
+
+        lines.append("## 关键模块")
+        for m in plan.modules:
+            lines.append(f"### `{m.path}`")
+            lines.append(f"- 职责：{m.role}")
+            if m.key_apis:
+                lines.append("- 关键 API：")
+                for api in m.key_apis:
+                    lines.append(f"  - `{api}`")
+            lines.append("")
+
+        lines.append("## 命名规范")
+        lines.append(plan.naming_convention.strip())
+        lines.append("")
+
+        if plan.error_mapping:
+            lines.append("## 错误码 → HTTP 映射")
+            lines.append("")
+            lines.append("| code | http | 实现提示 |")
+            lines.append("|---|---|---|")
+            for em in plan.error_mapping:
+                code = (em.get("code") or "").strip() or "-"
+                http = (em.get("http") or "").strip() or "-"
+                impl = (em.get("impl") or "").strip() or "-"
+                lines.append(f"| {code} | {http} | {impl} |")
+            lines.append("")
+
+        if plan.dependencies:
+            lines.append("## 依赖清单")
+            for dep in plan.dependencies:
+                lines.append(f"- {dep}")
+            lines.append("")
+
+        if plan.notes.strip():
+            lines.append("## 备注")
+            lines.append(plan.notes.strip())
+            lines.append("")
+
         return "\n".join(lines)
 
     @staticmethod
