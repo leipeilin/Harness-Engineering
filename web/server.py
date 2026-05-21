@@ -714,6 +714,26 @@ class SpecRevisionResponse(BaseModel):
 
 
 def _rev_to_resp(rev) -> SpecRevisionResponse:
+    """把 SpecRevision ORM 转 API 响应。
+
+    **文件系统兜底**：若 DB 中某个 *_content 字段为空但对应的 artifact
+    文件存在（例如：模型加新列后、_migrate 真正生效前那一小段时间生成的
+    revision，会出现"文件已写、DB 列为空"的边缘态），则透明回读文件。
+    同时**异步回填到 DB**——下次访问直接走 DB 路径，避免每次请求都读盘。
+
+    设计取舍：
+    - 仅对最新版（latest）做兜底：artifacts 目录会被 rewind / G3 清理覆盖，
+      历史版本的 impl_plan.md 一旦被覆盖就无法恢复，强行回填会污染数据
+    - 失败时静默降级（返回空字符串）：保证 API 不因文件读异常 500
+    """
+    impl_plan = getattr(rev, "impl_plan_content", "") or ""
+
+    # 兜底：仅当 impl_plan_content 缺失时尝试从 artifacts 读
+    if not impl_plan:
+        impl_plan = _try_load_artifact_for_rev(rev, "impl_plan.md")
+        if impl_plan:
+            _try_backfill_rev_field(rev, "impl_plan_content", impl_plan)
+
     return SpecRevisionResponse(
         id=rev.id,
         task_id=rev.task_id,
@@ -723,9 +743,50 @@ def _rev_to_resp(rev) -> SpecRevisionResponse:
         spec_content=rev.spec_content,
         interfaces_content=rev.interfaces_content,
         feasibility_content=rev.feasibility_content,
-        impl_plan_content=getattr(rev, "impl_plan_content", "") or "",
+        impl_plan_content=impl_plan,
         created_at=_fmt_dt(rev.created_at),
     )
+
+
+def _try_load_artifact_for_rev(rev, rel_path: str) -> str:
+    """尝试从 artifacts 目录读取该 revision 对应版本的文件内容。
+
+    - 仅对**最新版本**做回读：因为 artifacts 目录只保留当前 in-flight 的产物，
+      历史版本（特别是被 rewind 覆盖过的）的文件系统快照已经丢失
+    - 任何异常都静默吞掉，返回空字符串，让上层降级展示"暂未生成"占位
+    """
+    try:
+        latest = repo.get_latest_spec_revision(rev.task_id)
+        if latest is None or latest.version != rev.version:
+            return ""
+        data = repo.read_artifact(rev.task_id, rel_path)
+        return data.decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return ""
+    except Exception:
+        # 路径错误 / 权限问题 / 编码问题等一律降级
+        return ""
+
+
+def _try_backfill_rev_field(rev, field: str, value: str) -> None:
+    """把回读到的内容写回 DB 对应字段，下次请求直接命中 DB。
+
+    幂等且非关键路径：失败不影响本次响应。
+    """
+    try:
+        from harness.storage.db import session_scope
+        from harness.storage.models import SpecRevision
+
+        with session_scope() as s:
+            row = s.get(SpecRevision, rev.id)
+            if row is not None and not getattr(row, field, ""):
+                setattr(row, field, value)
+                s.add(row)
+    except Exception as exc:
+        import logging
+        logging.getLogger("harness.web").warning(
+            "回填 SpecRevision.%s 失败 (rev_id=%s): %s", field, rev.id, exc
+        )
 
 
 @app.get("/api/tasks/{task_id}/spec/current", response_model=SpecRevisionResponse)
