@@ -163,10 +163,18 @@ class BaseAgent(ABC):
     def run(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         self.pre_run(ctx)
         fallback_reason: str | None = None  # 记录降级原因（None 表示未降级）
+        retry_attempts = 0
 
         if self._llm_enabled():
+            # C6：LLM 调用重试（指数退避）。max_retries 来源优先级：
+            # 1) Agent contract 字段 ``llm_max_retries``
+            # 2) env ``HARNESS_LLM_MAX_RETRIES_<AGENT_NAME>`` （针对单 Agent 覆盖）
+            # 3) env ``HARNESS_LLM_MAX_RETRIES`` （全局默认）
+            # 4) 0（保持旧行为）
+            max_retries = self._resolve_llm_max_retries()
+
             try:
-                result = self._act_llm(msg, ctx)
+                result, retry_attempts = self._invoke_llm_with_retry(msg, ctx, max_retries)
             except NotImplementedError:
                 # 合约开了 LLM 但子类未实现 —— 记录告警后降级 Stub
                 fallback_reason = f"{self.name} 合约启用 LLM 但未实现 _act_llm"
@@ -180,6 +188,12 @@ class BaseAgent(ABC):
                     LLMFallbackDisabled,
                 )
 
+                # 把 _invoke_llm_with_retry 抛出前暂存的次数捞出来
+                retry_attempts = getattr(self, "_last_retry_attempts", 0)
+                # 用过即清，避免污染下次调用
+                if hasattr(self, "_last_retry_attempts"):
+                    delattr(self, "_last_retry_attempts")
+
                 # 预算硬熔断：无条件向上抛，fallback=stub 也不能吞，
                 # 否则超预算后仍会以 stub 继续跑花掉更多钱（金钱级风险）
                 if isinstance(exc, BudgetExceededError):
@@ -187,10 +201,11 @@ class BaseAgent(ABC):
                 mode = load_llm_config().fallback_mode
                 if mode == "strict":
                     raise LLMFallbackDisabled(
-                        f"{self.name} LLM 调用失败且 fallback=strict：{exc}"
+                        f"{self.name} LLM 调用失败且 fallback=strict（已重试 {retry_attempts} 次）：{exc}"
                     ) from exc
                 fallback_reason = (
-                    f"{self.name} LLM 调用失败（{type(exc).__name__}: {str(exc)[:200]}），"
+                    f"{self.name} LLM 调用失败"
+                    f"（{type(exc).__name__}: {str(exc)[:200]}，已重试 {retry_attempts} 次），"
                     f"按 fallback={mode} 降级 Stub"
                 )
                 logger.warning("%s", fallback_reason)
@@ -208,12 +223,121 @@ class BaseAgent(ABC):
             metrics = dict(result.metrics or {})
             metrics["llm_fallback"] = True
             metrics["fallback_reason"] = fallback_reason
+            if retry_attempts > 0:
+                metrics["llm_retry_attempts"] = retry_attempts
+            result.metrics = metrics
+        elif retry_attempts > 0:
+            # 没降级但有重试 → 记录重试次数到 metrics
+            metrics = dict(result.metrics or {})
+            metrics["llm_retry_attempts"] = retry_attempts
             result.metrics = metrics
 
         self.post_run(ctx, result.artifacts, result.status)
         return result
 
     # ── 工具方法（供子类使用） ──────────────────────────────
+    def _resolve_llm_max_retries(self) -> int:
+        """C6：解析 LLM 调用失败后允许重试多少次。
+
+        优先级：
+        1. ``contract.llm_max_retries``
+        2. env ``HARNESS_LLM_MAX_RETRIES_<AGENT_NAME>``
+        3. env ``HARNESS_LLM_MAX_RETRIES``
+        4. 0（保持原行为：失败立即按 fallback 处理）
+        """
+        import os
+
+        # 1) contract
+        v = self.contract.get("llm_max_retries")
+        if v is not None:
+            try:
+                n = int(v)
+                if n >= 0:
+                    return n
+            except (TypeError, ValueError):
+                pass
+        # 2) per-agent env
+        env_key = f"HARNESS_LLM_MAX_RETRIES_{self.name.upper()}"
+        v = os.environ.get(env_key)
+        if v:
+            try:
+                n = int(v.strip())
+                if n >= 0:
+                    return n
+            except ValueError:
+                pass
+        # 3) global env
+        v = os.environ.get("HARNESS_LLM_MAX_RETRIES")
+        if v:
+            try:
+                n = int(v.strip())
+                if n >= 0:
+                    return n
+            except ValueError:
+                pass
+        return 0
+
+    def _invoke_llm_with_retry(
+        self,
+        msg: HEMessage,
+        ctx: AgentContext,
+        max_retries: int,
+    ) -> tuple[Any, int]:
+        """C6：以指数退避方式调用 ``_act_llm``，遇到可重试错误时重试。
+
+        - ``max_retries == 0`` → 行为等同直接 ``_act_llm()``，不引入任何 sleep
+        - 重试只对**网络/限流/schema 校验**类错误生效；
+          其它异常（如 ``BudgetExceededError``、``NotImplementedError``）原样上抛
+        - 退避序列：1s, 2s, 4s, ... 上限 30s
+        - 返回 ``(result, retry_attempts)``，其中 retry_attempts 表示真正重试的次数（不含首次）
+
+        测试钩子：``HARNESS_LLM_RETRY_BACKOFF_DISABLE=on`` 时跳过 sleep。
+        """
+        import os
+        import time
+
+        from harness.llm.errors import (
+            BudgetExceededError,
+            LLMError,
+        )
+
+        retryable: tuple[type[BaseException], ...] = (LLMError,)
+        backoff_disabled = os.environ.get(
+            "HARNESS_LLM_RETRY_BACKOFF_DISABLE", ""
+        ).strip().lower() in ("on", "1", "true", "yes")
+
+        last_exc: BaseException | None = None
+        for attempt in range(max_retries + 1):  # 首次 + max_retries 次重试
+            try:
+                return self._act_llm(msg, ctx), attempt
+            except BudgetExceededError:
+                raise  # 预算硬熔断不重试
+            except NotImplementedError:
+                raise  # 子类未实现不重试
+            except retryable as exc:
+                last_exc = exc
+                if attempt >= max_retries:
+                    break
+                wait = min(30.0, 2.0 ** attempt)
+                logger.warning(
+                    "%s LLM 第 %d 次调用失败（%s）：%s，%s秒后重试",
+                    self.name, attempt + 1,
+                    type(exc).__name__,
+                    str(exc)[:200],
+                    "0" if backoff_disabled else f"{wait:.0f}",
+                )
+                if not backoff_disabled:
+                    time.sleep(wait)
+                continue
+            except Exception:
+                # 非可重试错误：保持原行为，向外抛
+                raise
+        # 所有重试都失败 → 把最后的异常抛出去给 fallback 逻辑处理
+        assert last_exc is not None
+        # 记录已尝试重试次数，便于 except 分支获取
+        self._last_retry_attempts = max_retries
+        raise last_exc
+
     def write(
         self,
         ctx: AgentContext,

@@ -1,6 +1,9 @@
 # Generator Agent 契约
 agent: Generator
 model_tier: medium
+# C6：LLM 调用反复失败时（如 schema 校验、限流），允许重试 N 次后再降级 stub。
+# 0 = 不重试（旧行为）；建议生产 ≥ 2（Generator 是关键 Agent，重试代价低于直接 stub 失败）。
+llm_max_retries: 2
 bound_stages:
   - G3_Gen
   - G4_LintBuild

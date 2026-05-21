@@ -72,6 +72,12 @@
       "description": "可选，QA Agent 的测试覆盖率阈值，低于此值判定为 FAIL。",
       "minimum": 0.0,
       "maximum": 1.0
+    },
+    "llm_max_retries": {
+      "type": "integer",
+      "description": "可选，LLM 调用失败时最多重试多少次（指数退避）；0 = 不重试，建议生产环境关键 Agent 设为 ≥2。",
+      "minimum": 0,
+      "maximum": 10
     }
   }
 }
