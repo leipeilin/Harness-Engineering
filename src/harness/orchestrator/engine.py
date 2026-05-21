@@ -467,6 +467,24 @@ class Orchestrator:
             )
 
         current_gate = task.current_gate or "G0_Intake"
+
+        # Bug1 修复：兼容老任务的 must_read 缺失场景。
+        # 当 contract 在新版本里新增了 must_read 项（例如 C2 引入 impl_plan.md），
+        # 历史 RECOVERABLE_FAILED 任务的 task_dir 里可能没有该 artifact；
+        # 直接从 current_gate 重跑会立刻 PreconditionFailed → 反复 AGENT_EXCEPTION
+        # → 自动重试 N 次仍失败 → 又转 RECOVERABLE_FAILED → 死循环。
+        # 这里在重跑前回退到能产出缺失 artifact 的最早 Gate，让该上游
+        # Agent 重新生成所需契约后再向下游推进。
+        rewound_gate, missing_arts = self._resolve_retry_gate(task_id, current_gate)
+        if rewound_gate != current_gate:
+            logger.warning(
+                "task %s manual retry：检测到下游 must_read 缺失 %s，"
+                "回退 retry 起点 %s → %s",
+                task_id, missing_arts, current_gate, rewound_gate,
+            )
+            repo.update_task_gate(task_id, rewound_gate)
+            current_gate = rewound_gate
+
         attempt_id = hashlib.sha256(
             f"{task_id}|{current_gate}|{task.updated_at}".encode("utf-8")
         ).hexdigest()[:16]
@@ -485,6 +503,7 @@ class Orchestrator:
                 "from_gate": current_gate,
                 "feedback_length": len(feedback),
                 "trigger": "manual",
+                "rewound_from_missing_must_read": missing_arts or None,
             },
         )
         if feedback:
@@ -1164,6 +1183,86 @@ class Orchestrator:
             if name == agent_name:
                 return file_key
         return None
+
+    def _resolve_retry_gate(
+        self, task_id: str, current_gate: str
+    ) -> tuple[str, list[str]]:
+        """Bug1 修复：retry_task 重启前的 must_read 兼容性回退。
+
+        扫描 ``current_gate`` 对应 Agent 的 ``must_read`` 与 task_dir 实际产物，
+        若有缺失项 → 在 workflow stages 里倒推哪个 Gate 的 ``produced_artifacts``
+        声明了它，回退到该 Gate 让上游 Agent 重新生成。
+
+        返回 ``(rewound_gate, missing_artifacts)``；无缺失时 ``rewound_gate ==
+        current_gate``、``missing_artifacts == []``。
+
+        鲁棒性：
+        - 任何环节出错（contract 找不到、stage 找不到等）都视为"不回退"，
+          保持原 current_gate（让原本的 must_read 校验决定下一步行为）。
+        - 多个 must_read 缺失时取**最早**的产出 Gate（按 forward_edges 顺序）。
+        - **不会**把 current_gate 往后跨。
+        """
+        try:
+            assert self._workflow is not None and self._contracts is not None
+            stages = self._workflow.get("stages") or []
+            stage = next((s for s in stages if s.get("id") == current_gate), None)
+            if not stage:
+                return current_gate, []
+            agent_name = stage.get("default_owner")
+            if not agent_name:
+                return current_gate, []
+            contract_key = self._contract_key_of(agent_name)
+            if not contract_key:
+                return current_gate, []
+            contract = self._contracts.get(contract_key) or {}
+            must_read = contract.get("must_read") or []
+            if not must_read:
+                return current_gate, []
+
+            import fnmatch as _fnmatch
+
+            task_dir = self._art_root() / task_id
+            missing: list[str] = []
+            for pattern in must_read:
+                # 复用 base.pre_run 的语义：glob 匹配，无任何匹配项视为缺失
+                if not list(task_dir.glob(pattern)):
+                    missing.append(pattern)
+            if not missing:
+                return current_gate, []
+
+            # 按 forward 顺序构建 stage 序号；找出能产出每个缺失 artifact 的最早 stage
+            stage_index = {s.get("id"): i for i, s in enumerate(stages)}
+            current_idx = stage_index.get(current_gate)
+            if current_idx is None:
+                return current_gate, []
+
+            earliest_idx = current_idx
+            for need in missing:
+                producer_idx: int | None = None
+                for s in stages:
+                    produced = s.get("produced_artifacts") or []
+                    for art in produced:
+                        # produced_artifacts 用 glob（如 src/*.py），
+                        # must_read 也是 glob；这里做一次基于 glob 的相互匹配兜底
+                        if art == need or _fnmatch.fnmatch(art, need) or _fnmatch.fnmatch(need, art):
+                            sid = s.get("id")
+                            if sid in stage_index:
+                                producer_idx = stage_index[sid]
+                                break
+                    if producer_idx is not None:
+                        break
+                if producer_idx is not None and producer_idx < earliest_idx:
+                    earliest_idx = producer_idx
+
+            if earliest_idx == current_idx:
+                # 找不到能产出的 Gate（罕见，比如 contract 写错了）→ 不回退
+                return current_gate, missing
+
+            target_stage = stages[earliest_idx]
+            return str(target_stage.get("id") or current_gate), missing
+        except Exception:
+            logger.exception("task %s _resolve_retry_gate 异常，跳过回退兜底", task_id)
+            return current_gate, []
 
     def _compute_state_hash(self, task_id: str) -> str:
         task = repo.get_task(task_id)

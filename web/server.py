@@ -189,10 +189,25 @@ def _extract_failure_info(task_id: str) -> tuple[str | None, str | None, int, di
             if picked:
                 failure_summary = picked
             break
-    # 累加自动重试计数
+    # Bug2 修复：以最近一次 task_retry（用户手动重试）为切片边界，
+    # 只统计**当前这一轮**重试中发生的自动重试次数。否则每次手动重试
+    # 都会把历史轮次的 auto_retry_scheduled 事件累加进来，导致前端
+    # "已自动重试 N 次"每次手动重试涨 max_attempts（默认 3）。
+    last_retry_seq = -1
     for ev in events:
-        if ev.kind == "auto_retry_scheduled":
-            retry_attempts += 1
+        if ev.kind == "task_retry":
+            # 取最大 seq 作为当前一轮的起点
+            ev_seq = getattr(ev, "seq", None)
+            if isinstance(ev_seq, int) and ev_seq > last_retry_seq:
+                last_retry_seq = ev_seq
+    # 累加自动重试计数（仅统计 last_retry_seq 之后的）
+    for ev in events:
+        if ev.kind != "auto_retry_scheduled":
+            continue
+        ev_seq = getattr(ev, "seq", None)
+        if last_retry_seq >= 0 and isinstance(ev_seq, int) and ev_seq <= last_retry_seq:
+            continue
+        retry_attempts += 1
     return failure_reason, failure_category, retry_attempts, failure_summary
 
 

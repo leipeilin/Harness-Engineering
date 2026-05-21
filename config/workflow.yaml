@@ -38,6 +38,7 @@ stages:
       - spec.md
       - interfaces.yaml
       - feasibility.md
+      - impl_plan.md
     pass_criteria:
       - spec.md 通过 scripts/validate_spec.py
       - feasibility 四维（performance/security/complexity/cost）全 PASS
