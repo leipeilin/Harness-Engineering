@@ -2,6 +2,8 @@ import type {
   Artifact,
   GlobalStats,
   LLMCall,
+  PatchSet,
+  PatchSetSummary,
   SSEMessage,
   SpecRevision,
   Task,
@@ -105,6 +107,14 @@ export const api = {
     http<{ message: string; status: string }>(`/api/tasks/${taskId}/abandon`, {
       method: "POST",
     }),
+
+  // Phase 3：代码变更补丁集
+  listPatchSets: (taskId: string) =>
+    http<PatchSetSummary[]>(`/api/tasks/${taskId}/patch-sets`),
+  getLatestPatchSet: (taskId: string) =>
+    http<PatchSet>(`/api/tasks/${taskId}/patch-sets/latest`),
+  getPatchSetByRound: (taskId: string, round: number) =>
+    http<PatchSet>(`/api/tasks/${taskId}/patch-sets/${round}`),
 };
 
 // ─────────────── SSE 客户端（带自动重连 + 取消） ───────────────

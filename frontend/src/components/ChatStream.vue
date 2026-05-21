@@ -5,6 +5,7 @@ import { useTaskStore } from "@/stores/taskStore";
 import { GATE_DEFS } from "@/types";
 import MarkdownView from "./MarkdownView.vue";
 import SpecCard from "./SpecCard.vue";
+import PatchSetCard from "./PatchSetCard.vue";
 
 const store = useTaskStore();
 const { messages, currentTask, loadingTask } = storeToRefs(store);
@@ -190,6 +191,12 @@ const isEmpty = computed(() => !currentTask.value && messages.value.length === 0
 
           <!-- 规格审阅卡 -->
           <SpecCard v-else-if="m.card.type === 'spec_review'" />
+
+          <!-- 代码变更补丁卡（Phase 3） -->
+          <PatchSetCard
+            v-else-if="m.card.type === 'patch_set'"
+            :patch-set="m.card.patchSet"
+          />
 
           <!-- Gate 进度卡（仅 started 显示，避免重复） -->
           <div

@@ -6,6 +6,8 @@ import type {
   ComposerMode,
   FailureCategory,
   GlobalStats,
+  PatchSet,
+  PatchSetSummary,
   SpecRevision,
   Task,
   TaskEvent,
@@ -58,6 +60,12 @@ export const useTaskStore = defineStore("task", () => {
   const currentRevision = ref<SpecRevision | null>(null);
   const revisionList = ref<SpecRevision[]>([]);
   const viewingRevisionVersion = ref<number | null>(null); // 用户正在查看的历史版本
+
+  // Phase 3：Generator 每轮补丁集
+  // patchSetSummaries：轻量摘要列表，驱动消息流里的卡片插入
+  // patchSetCache：按 round 缓存完整 patch_set（含 diff 文本），供卡片点开后渲染使用
+  const patchSetSummaries = ref<PatchSetSummary[]>([]);
+  const patchSetCache = reactive<Map<number, PatchSet>>(new Map());
 
   // 异步标志
   const submitting = ref(false);
@@ -253,6 +261,19 @@ export const useTaskStore = defineStore("task", () => {
       });
     }
 
+    // 6) Phase 3：每轮 patch_set（Generator 增量改）插入到对应时间点
+    // patchSetSummaries 不含 diff 文本，由卡片组件按需懒加载。
+    for (const ps of patchSetSummaries.value) {
+      const tsMs = Date.parse(ps.generated_at) || Date.now();
+      out.push({
+        id: `patch-${t.id}-${ps.round}`,
+        role: "card",
+        ts: tsMs,
+        // 把 PatchSetSummary 当作 PatchSet 占位（diff 字段为 undefined，组件触发懒加载）
+        card: { type: "patch_set", patchSet: ps as unknown as PatchSet },
+      });
+    }
+
     // 按时间排序（同时间戳保持插入顺序）
     return out.sort((a, b) => a.ts - b.ts);
   });
@@ -315,6 +336,8 @@ export const useTaskStore = defineStore("task", () => {
     currentRevision.value = null;
     revisionList.value = [];
     viewingRevisionVersion.value = null;
+    patchSetSummaries.value = [];
+    patchSetCache.clear();
     lastSpecKey = null;
     try {
       const t = await api.getTask(taskId);
@@ -327,6 +350,8 @@ export const useTaskStore = defineStore("task", () => {
       if (taskMayHaveSpec(t)) {
         await loadSpecForce();
       }
+      // Phase 3：加载 patch_set 摘要（任何运行过的任务都可能有）
+      await loadPatchSetSummaries();
       // 启动 SSE
       startStream(taskId);
     } catch (e: any) {
@@ -393,6 +418,38 @@ export const useTaskStore = defineStore("task", () => {
       viewingRevisionVersion.value = version;
     } catch (e: any) {
       lastError.value = e?.message || String(e);
+    }
+  }
+
+  // ────────────── PatchSet（Phase 3） ──────────────
+  /** 拉取所有轮次摘要（list 接口不带 diff，用于消息流时间线展示）。 */
+  async function loadPatchSetSummaries() {
+    const t = currentTask.value;
+    if (!t) return;
+    try {
+      const list = await api.listPatchSets(t.id);
+      // 按 round 升序保留
+      list.sort((a, b) => a.round - b.round);
+      patchSetSummaries.value = list;
+    } catch (e) {
+      // 任务还没有 patch_set 是常态，不刷错误
+      console.debug("loadPatchSetSummaries:", e);
+    }
+  }
+
+  /** 拉取并缓存指定轮次的完整 patch_set（含 diff 文本），供卡片展开后使用。 */
+  async function loadPatchSetByRound(round: number): Promise<PatchSet | null> {
+    const t = currentTask.value;
+    if (!t) return null;
+    const cached = patchSetCache.get(round);
+    if (cached) return cached;
+    try {
+      const ps = await api.getPatchSetByRound(t.id, round);
+      patchSetCache.set(round, ps);
+      return ps;
+    } catch (e: any) {
+      console.warn("loadPatchSetByRound failed", round, e);
+      return null;
     }
   }
 
@@ -573,6 +630,8 @@ export const useTaskStore = defineStore("task", () => {
     currentRevision.value = null;
     revisionList.value = [];
     viewingRevisionVersion.value = null;
+    patchSetSummaries.value = [];
+    patchSetCache.clear();
     optimisticUserMsgs.value = [];
     lastError.value = null;
     lastSpecKey = null;
@@ -616,6 +675,17 @@ export const useTaskStore = defineStore("task", () => {
             (k === "gate_exit" || k === "gate.completed") &&
             (msg.gate === "G2" || msg.gate === "G2_Arch");
           scheduleRefresh(isG2Exit);
+        }
+        // Phase 3：Generator 跑完一轮 → 拉新一轮 patch_set
+        if (
+          (k === "agent_end" || k === "agent.completed") &&
+          msg.agent === "Generator" &&
+          (msg.gate === "G3" || msg.gate === "G3_Gen")
+        ) {
+          // 防抖：让其它 SSE 也合并到 800ms 内
+          window.setTimeout(() => {
+            loadPatchSetSummaries();
+          }, 200);
         }
         // agent_* / log / 其它事件：仅追加 event 到流，不触发 task 重新 GET
       } else if (msg.type === "status") {
@@ -680,6 +750,9 @@ export const useTaskStore = defineStore("task", () => {
     refreshCurrentTask,
     viewRevision,
     newSession,
+    // Phase 3: PatchSet
+    patchSetSummaries,
+    loadPatchSetByRound,
   };
 });
 

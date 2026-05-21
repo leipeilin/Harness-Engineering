@@ -99,6 +99,42 @@ export interface GlobalStats {
   total_cost_usd: number;
 }
 
+// Phase 3: 代码变更补丁集 (Generator 输出的 patch_set.json 与后端接口对齐)
+export type PatchOp = "keep" | "modify" | "add" | "delete";
+
+export interface PatchSetSummaryStats {
+  keep?: number;
+  modify?: number;
+  add?: number;
+  delete?: number;
+  skipped?: number;
+}
+
+export interface PatchEntry {
+  path: string;
+  op: PatchOp;
+  added: number;
+  removed: number;
+  diff?: string;        // 仅在详情/latest 接口中返回
+  old_size?: number;
+  new_size?: number;
+}
+
+export interface PatchSetSummary {
+  round: number;
+  is_rewind: boolean;
+  generated_at: string;
+  summary: PatchSetSummaryStats;
+  response_to_debugger: string;
+  file_count: number;
+  files: PatchEntry[];      // 列表接口不含 diff
+}
+
+export interface PatchSet extends PatchSetSummary {
+  task_id: string;
+  files: PatchEntry[];      // 详情接口含 diff 文本
+}
+
 // SSE 推送的消息类型（联合类型，覆盖 server.py 中所有分支）
 export type SSEMessage =
   | { type: "event"; seq: number; kind: string; gate: string | null; agent: string | null; payload: Record<string, unknown>; created_at: string }
@@ -158,14 +194,14 @@ export interface CardMessage extends BaseMessage {
     | { type: "spec_review"; revision: SpecRevision }
     | { type: "done"; taskId: string }
     | { type: "failed"; message: string }
-    | {
-        type: "recoverable";
+    | { type: "recoverable";
         reason: string;
         category: FailureCategory;
         gate: string;
         autoRetryAttempts: number;
         summary?: FailureSummary | null;
       }
+    | { type: "patch_set"; patchSet: PatchSet }
     | { type: "gate_progress"; gate: string; status: "started" | "completed" };
 }
 export type ChatMessage = TextMessage | CardMessage;

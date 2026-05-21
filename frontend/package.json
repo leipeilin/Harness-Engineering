@@ -11,6 +11,7 @@
     "type-check": "vue-tsc --noEmit"
   },
   "dependencies": {
+    "diff2html": "^3.4.56",
     "highlight.js": "^11.10.0",
     "markdown-it": "^14.1.0",
     "pinia": "^2.2.6",
