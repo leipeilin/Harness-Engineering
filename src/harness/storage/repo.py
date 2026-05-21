@@ -295,7 +295,11 @@ def write_artifact(
                     f"拒绝被 {owner_agent} 覆盖"
                 )
             if prior.hash == hash_hex:
-                # 内容相同直接复用，no-op
+                # 内容相同复用 DB 记录；但磁盘文件可能因 rewind cleanup 被删了，
+                # 此时必须重新落盘，否则下游 must_read 会扫不到 → PreconditionFailed。
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
                 return prior
 
         # 落盘

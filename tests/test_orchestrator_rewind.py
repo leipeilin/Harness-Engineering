@@ -278,3 +278,66 @@ def test_build_failure_summary_unit():
         assert isinstance(summary[key], str)
     # user_message 必须有内容（即便没有 gate 也要能生成）
     assert summary["user_message"]
+
+
+def test_rewind_cleans_stale_downstream_reports(iso_env, monkeypatch):
+    """Bug③ 修复：rewind 时还要清掉上一轮的下游报告文件，防止审计断层。
+
+    场景：CodeReviewer 第一次 PASS（生成 review_report.md），但下游 SecurityReviewer FAIL
+    触发 rewind 到 G3_Gen。此时虽然 src/ 被清，但 review_report.md 是上一轮的"陈年判定"，
+    必须删掉，否则会形成"src 已清/报告还在"的审计断层。
+
+    同时验证 storage 层修复：write_artifact 在 hash 命中但磁盘文件已被
+    rewind cleanup 删除时，必须重新落盘（防止"伪去重"导致下游 must_read 失败）。
+    """
+    from harness.agents.security_reviewer import SecurityReviewer
+
+    _ = iso_env
+    counter = [0]
+    original_sec_act = SecurityReviewer._act
+
+    def flaky_sec_act(self, msg, ctx):
+        counter[0] += 1
+        if counter[0] == 1:
+            art = self.write(
+                ctx,
+                "review_report_security.md",
+                "# Security FAIL synthetic\n",
+            )
+            return AgentResult(
+                status="ok",
+                verdict="FAIL",
+                artifacts=[art],
+                reason_chain=["SecurityReviewer(test): forced FAIL"],
+                metrics={"findings": 1},
+            )
+        return original_sec_act(self, msg, ctx)
+
+    monkeypatch.setattr(SecurityReviewer, "_act", flaky_sec_act)
+
+    orch = Orchestrator()
+    orch.bootstrap()
+    tid = orch.submit("stale reports cleanup test")
+    orch.run_to_end(tid)
+
+    task = repo.get_task(tid)
+    assert task is not None
+    assert task.status == "DONE", f"应最终 DONE，实际 {task.status}（current_gate={task.current_gate}）"
+
+    events = repo.list_events(tid)
+    cleanups = [e for e in events if e.kind == "rewind_cleanup"]
+    assert len(cleanups) == 1, "应有 1 条 rewind_cleanup 事件"
+    payload = cleanups[0].payload or {}
+
+    # 关键断言 1：cleaned_files 字段存在
+    assert "cleaned_files" in payload, "rewind_cleanup 必须含 cleaned_files 字段"
+
+    # 关键断言 2：上一轮的下游报告必须被列入清理清单
+    files_cleaned = payload.get("cleaned_files") or []
+    # 至少 review_report.md（上一轮 G5 通过）和 review_report_security.md（本轮 G6 失败）应被清
+    assert any(
+        "review_report" in f for f in files_cleaned
+    ), f"应清理 review_report*.md，实际清理列表 {files_cleaned}"
+
+    # 关键断言 3：cleaned_dirs 也仍然包含 src（B1 旧行为不被破坏）
+    assert "src" in (payload.get("cleaned_dirs") or [])

@@ -81,11 +81,38 @@ MAX_REWIND_PER_GATE = 3
 # C 项：同一 (agent, gate) 的 agent_end state_hash 连续相同达该阈值 → 判定死循环
 LOOP_THRESHOLD = 3
 
-# B1 修复：rewind 到指定 Gate 时需要清理的工作区目录（避免上一轮残留产物影响 Reviewer 复扫）
+# B1 修复：rewind 到指定 Gate 时需要清理的工作区"目录"（避免上一轮残留产物影响 Reviewer 复扫）
 # key = rewind_to 目标 Gate；value = 相对 ``artifacts/<task_id>/`` 的目录列表
-# 注意：不要清 spec.md/interfaces.yaml 等上游契约（rewind 不会回到那一段）
+# 注意：不要清 spec.md/interfaces.yaml/impl_plan.md 等上游契约（rewind 不会回到那一段）
 REWIND_CLEAN_DIRS: dict[str, tuple[str, ...]] = {
-    "G3_Gen": ("src",),  # 回退到 Generator 时清空源码目录，让本轮成为唯一真相
+    "G3_Gen": ("src", "tests"),  # 回退到 Generator 时清空源码与测试目录，让本轮成为唯一真相
+    "G2_Arch": ("src", "tests"),  # 回到 Arch 时同样清掉所有实现产物
+}
+
+# Bug ③ 修复（审计断层）：rewind 到指定 Gate 时还要清掉"上一轮的下游报告文件"。
+# 例如 rewind_to=G3_Gen 时，G4/G5/G6/G7/G8 阶段产出的报告就成了陈年判定，
+# 必须删掉，否则 src/ 已清但 review_report.md 还在 → 形成"审计断层"。
+# 与 REWIND_CLEAN_DIRS 区分：那是 rmtree 整目录；这里是 unlink 单个文件。
+REWIND_CLEAN_FILES: dict[str, tuple[str, ...]] = {
+    "G3_Gen": (
+        "build_report.json",         # G4_LintBuild
+        "review_report.md",          # G5_Review
+        "review_report_security.md", # G6_Security
+        "test_report.md",            # G7_Test
+        "coverage_report.json",      # G7_Test
+        "delivery_report.md",        # G8_Deliver（一般不会出现，但保险）
+        # 注意：debug_report.md **不**放进来——它是当前 rewind 的决策依据，
+        # 必须保留到任务终结，下一次 Debugger 决策会自动覆写它。
+    ),
+    "G2_Arch": (
+        "build_report.json",
+        "review_report.md",
+        "review_report_security.md",
+        "test_report.md",
+        "coverage_report.json",
+        "delivery_report.md",
+        # Arch 自身的产物允许保留，由下一轮 Architect 决定是否覆写
+    ),
 }
 
 
@@ -191,35 +218,53 @@ class Orchestrator:
         env = os.environ.get("HARNESS_ARTIFACTS_ROOT")
         return Path(env) if env else Path("./artifacts")
 
-    def _cleanup_workspace_for_rewind(self, task_id: str, rewind_to: str) -> list[str]:
-        """B1 修复：rewind 前清空目标 Gate 关心的工作区目录。
+    def _cleanup_workspace_for_rewind(
+        self, task_id: str, rewind_to: str
+    ) -> tuple[list[str], list[str]]:
+        """B1/Bug③ 修复：rewind 前清空目标 Gate 关心的工作区目录与陈旧报告文件。
 
-        例如 rewind_to == ``G3_Gen`` 时清空 ``artifacts/<task_id>/src/``；
-        防止上一轮 Generator 的旧产物残留导致 Reviewer 再次扫到旧问题。
+        例如 ``rewind_to == "G3_Gen"`` 时：
+        - 清空 ``artifacts/<task_id>/src/`` 与 ``tests/`` 目录（防止旧产物残留）
+        - 删除 ``review_report.md`` / ``test_report.md`` 等上一轮下游报告
+          （否则 src 已清但报告还在 → "审计断层"）
 
         Returns:
-            实际被清理的相对目录列表（用于审计落事件）。
+            ``(cleaned_dirs, cleaned_files)`` —— 实际被清理的相对目录与文件列表，
+            两份均用于 ``rewind_cleanup`` 事件的审计载荷。
         """
-        targets = REWIND_CLEAN_DIRS.get(rewind_to)
-        if not targets:
-            return []
         task_dir = self._art_root() / task_id
-        cleaned: list[str] = []
-        for rel in targets:
+        cleaned_dirs: list[str] = []
+        cleaned_files: list[str] = []
+
+        # 1) 整目录 rmtree
+        for rel in REWIND_CLEAN_DIRS.get(rewind_to, ()):
             target = task_dir / rel
             if not target.exists():
                 continue
             try:
                 shutil.rmtree(target)
-                cleaned.append(rel)
+                cleaned_dirs.append(rel)
             except OSError as exc:  # pragma: no cover - 文件系统异常仅审计不阻断
                 logger.warning(
-                    "rewind cleanup failed: task=%s dir=%s err=%s",
-                    task_id,
-                    rel,
-                    exc,
+                    "rewind cleanup dir failed: task=%s dir=%s err=%s",
+                    task_id, rel, exc,
                 )
-        return cleaned
+
+        # 2) 陈旧报告文件 unlink
+        for rel in REWIND_CLEAN_FILES.get(rewind_to, ()):
+            target = task_dir / rel
+            if not target.exists() or not target.is_file():
+                continue
+            try:
+                target.unlink()
+                cleaned_files.append(rel)
+            except OSError as exc:  # pragma: no cover
+                logger.warning(
+                    "rewind cleanup file failed: task=%s file=%s err=%s",
+                    task_id, rel, exc,
+                )
+
+        return cleaned_dirs, cleaned_files
 
     # ── submit ───────────────────────────────────────────────
     def submit(self, requirement_text: str, *, title: str = "") -> str:
@@ -722,13 +767,20 @@ class Orchestrator:
                 payload={"to": rewind_to, "attempts": attempts + 1},
             )
             # B1 修复：清理 rewind 目标 Gate 重跑前可能残留的工作区目录
-            cleaned = self._cleanup_workspace_for_rewind(task_id, rewind_to)
-            if cleaned:
+            # Bug③ 修复：同步清理上一轮的下游报告文件，防止"审计断层"
+            cleaned_dirs, cleaned_files = self._cleanup_workspace_for_rewind(
+                task_id, rewind_to
+            )
+            if cleaned_dirs or cleaned_files:
                 repo.append_event(
                     task_id,
                     "rewind_cleanup",
                     gate=next_gate,
-                    payload={"rewind_to": rewind_to, "cleaned_dirs": cleaned},
+                    payload={
+                        "rewind_to": rewind_to,
+                        "cleaned_dirs": cleaned_dirs,
+                        "cleaned_files": cleaned_files,
+                    },
                 )
             repo.append_event(task_id, "gate_exit", gate=next_gate)
             repo.update_task_gate(task_id, rewind_to)
