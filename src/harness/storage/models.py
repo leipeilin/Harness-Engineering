@@ -129,6 +129,41 @@ class LLMCache(SQLModel, table=True):
     expires_at: datetime | None = None
 
 
+class CodeRevision(SQLModel, table=True):
+    """P3：代码仓库一个“状态点”。
+
+    不同于 PatchSet（记录一轮改了哪些文件），CodeRevision 记录的是
+    “某个时刻代码仓库的整体面貌”。
+
+    创建时机（P3 范围内）：
+    - Generator 写完一轮代码后（trigger="generator"）
+    - 用户手动调整代码后（trigger="manual"）
+    - Debugger rewind 后（trigger="debugger"）
+
+    存储策略（P3 最小集）：
+    - manifest：{path: {hash, size}}。不存文件全文。
+    - diff_unified：相对上一个 Revision 的 unified diff（首版为空）。
+    - summary：人可读一句话摘要。
+    """
+
+    __tablename__ = "code_revisions"
+    __table_args__ = (
+        UniqueConstraint("task_id", "version", name="uq_code_revisions_task_version"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    task_id: str = Field(index=True)
+    version: int = Field(default=1, index=True)  # 任务内单调递增
+    trigger: str = Field(default="generator", index=True)  # generator / manual / debugger
+    round_no: int | None = None  # 关联的 PatchSet 轮次（如有）
+    file_count: int = 0
+    total_bytes: int = 0
+    files_manifest: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    diff_unified: str = ""  # 相对上一版的 unified diff
+    summary: str = ""
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
 class SpecRevision(SQLModel, table=True):
     """规格文档历史版本表：记录每次 Architect 生成/修订的 spec 快照。
 
@@ -160,4 +195,5 @@ __all__ = [
     "LLMCall",
     "LLMCache",
     "SpecRevision",
+    "CodeRevision",
 ]

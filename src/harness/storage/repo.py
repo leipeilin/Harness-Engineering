@@ -18,7 +18,7 @@ from harness.contracts.states import (
     assert_task_transition,
 )
 from harness.storage.db import session_scope
-from harness.storage.models import Artifact, Message, Task, TaskEvent, SpecRevision
+from harness.storage.models import Artifact, CodeRevision, Message, Task, TaskEvent, SpecRevision
 
 DEFAULT_ARTIFACTS_ROOT = Path("./artifacts")
 
@@ -456,6 +456,185 @@ def approve_spec_revision(task_id: str) -> SpecRevision | None:
         return rev
 
 
+# ─────────────────────────────────────────────────────────────
+# Code Revisions（P3：代码版本时间轴）
+# ─────────────────────────────────────────────────────────────
+def build_files_manifest(src_dir: Path) -> dict[str, dict[str, Any]]:
+    """递归扫描 ``src_dir`` 下的所有文件，返回 ``{rel_posix: {hash, size}}``。
+
+    - 跳过隐藏目录（以 ``.`` 开头）和 ``__pycache__`` / ``node_modules``
+    - 文件路径用 POSIX 风格（前端展示统一）
+    - hash 用 sha256 十六进制（前 16 位足够区分小项目，仍存全长便于排错）
+    """
+    if not src_dir.is_dir():
+        return {}
+    skip_dirs = {"__pycache__", "node_modules", ".git", ".idea", ".vscode"}
+    manifest: dict[str, dict[str, Any]] = {}
+    for path in sorted(src_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        # 任何一段以 . 开头或在 skip_dirs 中的，跳过
+        rel = path.relative_to(src_dir)
+        parts = rel.parts
+        if any(p.startswith(".") or p in skip_dirs for p in parts):
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        manifest[rel.as_posix()] = {
+            "hash": hashlib.sha256(data).hexdigest(),
+            "size": len(data),
+        }
+    return manifest
+
+
+def _render_diff(
+    prev_manifest: dict[str, dict[str, Any]] | None,
+    curr_manifest: dict[str, dict[str, Any]],
+    *,
+    prev_files: dict[str, str] | None = None,
+    curr_files: dict[str, str] | None = None,
+) -> tuple[str, str]:
+    """把两次 manifest 渲染为 unified diff 与人读 summary。
+
+    若同时给了 ``prev_files`` / ``curr_files``（path → text），则生成真正的逐行 diff；
+    否则只生成"加/删/改"概要，不展开内容。
+    """
+    import difflib
+
+    prev = prev_manifest or {}
+    curr = curr_manifest
+    added = sorted(set(curr.keys()) - set(prev.keys()))
+    removed = sorted(set(prev.keys()) - set(curr.keys()))
+    changed = sorted(
+        p for p in (set(prev.keys()) & set(curr.keys()))
+        if prev[p].get("hash") != curr[p].get("hash")
+    )
+
+    summary = (
+        f"新增 {len(added)} · 修改 {len(changed)} · 删除 {len(removed)}"
+    )
+
+    diffs: list[str] = []
+    if prev_files is not None and curr_files is not None:
+        for p in added:
+            new_lines = curr_files.get(p, "").splitlines(keepends=True)
+            diffs.append("".join(difflib.unified_diff(
+                [], new_lines, fromfile=f"a/{p}", tofile=f"b/{p}", lineterm=""
+            )) or f"--- /dev/null\n+++ b/{p}\n")
+        for p in removed:
+            old_lines = prev_files.get(p, "").splitlines(keepends=True)
+            diffs.append("".join(difflib.unified_diff(
+                old_lines, [], fromfile=f"a/{p}", tofile=f"b/{p}", lineterm=""
+            )))
+        for p in changed:
+            old_lines = prev_files.get(p, "").splitlines(keepends=True)
+            new_lines = curr_files.get(p, "").splitlines(keepends=True)
+            diffs.append("".join(difflib.unified_diff(
+                old_lines, new_lines, fromfile=f"a/{p}", tofile=f"b/{p}", lineterm=""
+            )))
+    else:
+        # 退化：只列 path 清单
+        if added:
+            diffs.append("# 新增\n" + "\n".join(f"+ {p}" for p in added) + "\n")
+        if changed:
+            diffs.append("# 修改\n" + "\n".join(f"~ {p}" for p in changed) + "\n")
+        if removed:
+            diffs.append("# 删除\n" + "\n".join(f"- {p}" for p in removed) + "\n")
+
+    return "".join(diffs), summary
+
+
+def create_code_revision(
+    task_id: str,
+    *,
+    src_dir: Path,
+    trigger: str = "generator",
+    round_no: int | None = None,
+) -> CodeRevision:
+    """从 ``src_dir`` 扫描生成 manifest，并相对前一版本生成 diff，落库。
+
+    ``src_dir`` 通常是 ``artifacts/<task>/src``。
+    """
+    manifest = build_files_manifest(src_dir)
+    file_count = len(manifest)
+    total_bytes = sum(int(v.get("size", 0)) for v in manifest.values())
+
+    # 先取前一版（如有）的 manifest 用于 diff
+    prev = get_latest_code_revision(task_id)
+    prev_manifest = prev.files_manifest if prev else None
+
+    # 收集本次所有文件文本（小项目可控；二进制按 utf-8 errors=replace 容错）
+    curr_files: dict[str, str] = {}
+    for rel in manifest.keys():
+        try:
+            curr_files[rel] = (src_dir / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            curr_files[rel] = ""
+    # 没有 prev_files 时，diff 仅展示新增条目（unified diff 形式）
+    diff_unified, summary = _render_diff(
+        prev_manifest, manifest, prev_files=None, curr_files=curr_files,
+    )
+
+    with session_scope() as s:
+        last_ver_stmt = (
+            select(CodeRevision.version)
+            .where(CodeRevision.task_id == task_id)
+            .order_by(CodeRevision.version.desc())
+            .limit(1)
+        )
+        last_ver = s.exec(last_ver_stmt).first()
+        next_ver = (last_ver + 1) if last_ver is not None else 1
+
+        rev = CodeRevision(
+            task_id=task_id,
+            version=next_ver,
+            trigger=trigger,
+            round_no=round_no,
+            file_count=file_count,
+            total_bytes=total_bytes,
+            files_manifest=manifest,
+            diff_unified=diff_unified,
+            summary=summary,
+        )
+        s.add(rev)
+        s.flush()
+        s.refresh(rev)
+        return rev
+
+
+def list_code_revisions(task_id: str) -> list[CodeRevision]:
+    """列出 task 的所有 CodeRevision，按 version 升序。"""
+    with session_scope() as s:
+        stmt = (
+            select(CodeRevision)
+            .where(CodeRevision.task_id == task_id)
+            .order_by(CodeRevision.version.asc())
+        )
+        return list(s.exec(stmt).all())
+
+
+def get_code_revision(task_id: str, version: int) -> CodeRevision | None:
+    with session_scope() as s:
+        stmt = (
+            select(CodeRevision)
+            .where(CodeRevision.task_id == task_id, CodeRevision.version == version)
+        )
+        return s.exec(stmt).first()
+
+
+def get_latest_code_revision(task_id: str) -> CodeRevision | None:
+    with session_scope() as s:
+        stmt = (
+            select(CodeRevision)
+            .where(CodeRevision.task_id == task_id)
+            .order_by(CodeRevision.version.desc())
+            .limit(1)
+        )
+        return s.exec(stmt).first()
+
+
 __all__ = [
     "OwnershipViolation",
     "create_task",
@@ -479,4 +658,10 @@ __all__ = [
     "list_spec_revisions",
     "submit_spec_feedback",
     "approve_spec_revision",
+    # P3: 代码版本
+    "build_files_manifest",
+    "create_code_revision",
+    "list_code_revisions",
+    "get_code_revision",
+    "get_latest_code_revision",
 ]

@@ -1,5 +1,7 @@
 import type {
   Artifact,
+  CodeRevisionDetail,
+  CodeRevisionSummary,
   GlobalStats,
   LLMCall,
   PatchSet,
@@ -154,6 +156,12 @@ export const api = {
       started_at?: number;
       last_access_at?: number;
     }>(`/api/tasks/${taskId}/preview/status`),
+
+  // P3：代码版本时间轴
+  listCodeRevisions: (taskId: string) =>
+    http<CodeRevisionSummary[]>(`/api/tasks/${taskId}/code-revisions`),
+  getCodeRevision: (taskId: string, version: number) =>
+    http<CodeRevisionDetail>(`/api/tasks/${taskId}/code-revisions/${version}`),
 };
 
 // ─────────────── SSE 客户端（带自动重连 + 取消） ───────────────

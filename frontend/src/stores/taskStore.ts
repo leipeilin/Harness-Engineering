@@ -3,6 +3,7 @@ import { computed, reactive, ref } from "vue";
 import { api, subscribeTaskStream, type SSESubscription } from "@/api";
 import type {
   ChatMessage,
+  CodeRevisionSummary,
   ComposerMode,
   FailureCategory,
   GlobalStats,
@@ -72,6 +73,9 @@ export const useTaskStore = defineStore("task", () => {
   // 在选中任务时拉一次；sandbox agent_end 后重拉。
   // log_tail 已在 RuntimeReport 里顺带，绝大多数场景不需额外拉 /runtime/log。
   const latestRuntime = ref<RuntimeReport | null>(null);
+
+  // P3：代码版本时间轴（每次 G3_Gen 完成增一版）
+  const codeRevisionSummaries = ref<CodeRevisionSummary[]>([]);
 
   // 异步标志
   const submitting = ref(false);
@@ -280,7 +284,7 @@ export const useTaskStore = defineStore("task", () => {
       });
     }
 
-    // 7) P1：Sandbox runtime 卡片（只插一张，展示最近一次运行结果）
+    // 7）P1：Sandbox runtime 卡片（只插一张，展示最近一次运行结果）
     if (latestRuntime.value) {
       // ts 插在 task.updated_at 上，略加 1ms 避免与其它卡同时间戳冲突
       out.push({
@@ -291,6 +295,18 @@ export const useTaskStore = defineStore("task", () => {
       });
     }
 
+    // 8）P3：每个 CodeRevision 在 timeline 插一个分叉点卡
+    for (const rev of codeRevisionSummaries.value) {
+      const tsMs = rev.created_at
+        ? Date.parse(rev.created_at)
+        : Date.parse(t.updated_at) || Date.now();
+      out.push({
+        id: `coderev-${t.id}-${rev.version}`,
+        role: "card",
+        ts: tsMs,
+        card: { type: "code_revision", revision: rev },
+      });
+    }
     // 按时间排序（同时间戳保持插入顺序）
     return out.sort((a, b) => a.ts - b.ts);
   });
@@ -356,6 +372,7 @@ export const useTaskStore = defineStore("task", () => {
     patchSetSummaries.value = [];
     patchSetCache.clear();
     latestRuntime.value = null;
+    codeRevisionSummaries.value = [];
     lastSpecKey = null;
     try {
       const t = await api.getTask(taskId);
@@ -372,6 +389,8 @@ export const useTaskStore = defineStore("task", () => {
       await loadPatchSetSummaries();
       // P1：加载最近一次 sandbox runtime（404 是常态，多数任务还没跑到 G7_5）
       await loadLatestRuntime();
+      // P3：加载代码版本时间轴
+      await loadCodeRevisions();
       // 启动 SSE
       startStream(taskId);
     } catch (e: any) {
@@ -488,6 +507,20 @@ export const useTaskStore = defineStore("task", () => {
       } else {
         console.debug("loadLatestRuntime:", e);
       }
+    }
+  }
+
+  // ───────────── CodeRevisions（P3）─────────────
+  /** 拉所有代码版本摘要；任务还没生成代码时空数组。 */
+  async function loadCodeRevisions() {
+    const t = currentTask.value;
+    if (!t) return;
+    try {
+      const list = await api.listCodeRevisions(t.id);
+      list.sort((a, b) => a.version - b.version);
+      codeRevisionSummaries.value = list;
+    } catch (e) {
+      console.debug("loadCodeRevisions:", e);
     }
   }
 
@@ -671,6 +704,7 @@ export const useTaskStore = defineStore("task", () => {
     patchSetSummaries.value = [];
     patchSetCache.clear();
     latestRuntime.value = null;
+    codeRevisionSummaries.value = [];
     optimisticUserMsgs.value = [];
     lastError.value = null;
     lastSpecKey = null;
@@ -724,6 +758,7 @@ export const useTaskStore = defineStore("task", () => {
           // 防抖：让其它 SSE 也合并到 800ms 内
           window.setTimeout(() => {
             loadPatchSetSummaries();
+            loadCodeRevisions();  // P3：同时拉新的代码版本快照
           }, 200);
         }
         // P1：Sandbox 跑完一轮 → 重拉 runtime
@@ -804,6 +839,9 @@ export const useTaskStore = defineStore("task", () => {
     // P1: Sandbox runtime
     latestRuntime,
     loadLatestRuntime,
+    // P3: CodeRevision
+    codeRevisionSummaries,
+    loadCodeRevisions,
   };
 });
 

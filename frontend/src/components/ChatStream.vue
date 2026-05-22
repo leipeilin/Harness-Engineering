@@ -7,6 +7,7 @@ import MarkdownView from "./MarkdownView.vue";
 import SpecCard from "./SpecCard.vue";
 import PatchSetCard from "./PatchSetCard.vue";
 import RuntimeCard from "./RuntimeCard.vue";
+import CodeVersionCard from "./CodeVersionCard.vue";
 
 const store = useTaskStore();
 const { messages, currentTask, loadingTask } = storeToRefs(store);
@@ -204,6 +205,12 @@ const isEmpty = computed(() => !currentTask.value && messages.value.length === 0
             v-else-if="m.card.type === 'runtime'"
             :runtime="m.card.runtime"
             :task-id="currentTask?.id ?? null"
+          />
+
+          <!-- 代码版本分叉点卡（P3） -->
+          <CodeVersionCard
+            v-else-if="m.card.type === 'code_revision'"
+            :revision="m.card.revision"
           />
 
           <!-- Gate 进度卡（仅 started 显示，避免重复） -->

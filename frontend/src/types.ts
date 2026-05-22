@@ -214,6 +214,24 @@ export function gateIndex(gateCode: string | null | undefined): number {
 // UI 内部使用的对话消息（与 SSE event 不是一个东西，由 store 派生）
 export type ChatRole = "system" | "agent" | "user" | "card";
 
+// P3：代码版本（timeline 分叉点）
+export interface CodeRevisionSummary {
+  id: number;
+  task_id: string;
+  version: number;
+  trigger: "generator" | "manual" | "debugger" | string;
+  round_no: number | null;
+  file_count: number;
+  total_bytes: number;
+  summary: string;
+  created_at: string | null;
+}
+
+export interface CodeRevisionDetail extends CodeRevisionSummary {
+  files_manifest: Record<string, { hash: string; size: number }>;
+  diff_unified: string;
+}
+
 export interface BaseMessage {
   id: string;
   role: ChatRole;
@@ -241,6 +259,7 @@ export interface CardMessage extends BaseMessage {
       }
     | { type: "patch_set"; patchSet: PatchSet }
     | { type: "runtime"; runtime: RuntimeReport }
+    | { type: "code_revision"; revision: CodeRevisionSummary }
     | { type: "gate_progress"; gate: string; status: "started" | "completed" };
 }
 export type ChatMessage = TextMessage | CardMessage;

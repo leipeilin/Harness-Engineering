@@ -1295,6 +1295,44 @@ async def preview_proxy_root(task_id: str, request: Request):
     return await _proxy_to_upstream(task_id=task_id, sub_path="", request=request)
 
 
+# ── P3：CodeRevision 时间轴 ─────────────────────────────
+# 在 timeline 上呈现"代码版本快照"：每次 Generator 完成都新增一版。
+# 暂不提供回滚 API（Phase 4 才做）。
+def _coderev_to_dict(rev) -> dict:
+    return {
+        "id": rev.id,
+        "task_id": rev.task_id,
+        "version": rev.version,
+        "trigger": rev.trigger,
+        "round_no": rev.round_no,
+        "file_count": rev.file_count,
+        "total_bytes": rev.total_bytes,
+        "summary": rev.summary,
+        "created_at": rev.created_at.isoformat() if rev.created_at else None,
+    }
+
+
+@app.get("/api/tasks/{task_id}/code-revisions", response_model=list[dict])
+async def list_code_revisions(task_id: str):
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    revs = repo.list_code_revisions(task_id)
+    return [_coderev_to_dict(r) for r in revs]
+
+
+@app.get("/api/tasks/{task_id}/code-revisions/{version}", response_model=dict)
+async def get_code_revision(task_id: str, version: int):
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    rev = repo.get_code_revision(task_id, version)
+    if rev is None:
+        raise HTTPException(status_code=404, detail=f"code revision v{version} 不存在")
+    d = _coderev_to_dict(rev)
+    d["files_manifest"] = rev.files_manifest
+    d["diff_unified"] = rev.diff_unified
+    return d
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(

@@ -717,6 +717,9 @@ class Orchestrator:
 
             if outcome.kind == "ok":
                 current = next_gate
+                # P3：Generator 完成一轮代码生成后，创建一个 CodeRevision 快照
+                if next_gate == "G3_Gen":
+                    self._snapshot_code_revision(task_id, trigger="generator")
                 continue
 
             if outcome.kind == "fatal":
@@ -971,6 +974,34 @@ class Orchestrator:
         if result.status != AgentStatus.OK:
             return None
         return dict(result.metrics or {})
+
+    # ── P3：CodeRevision 快照 ─────────────────────
+    def _snapshot_code_revision(
+        self, task_id: str, *, trigger: str, round_no: int | None = None
+    ) -> None:
+        """G3_Gen 完成后在 ``artifacts/<task>/src`` 上扫描出一份 CodeRevision。
+
+        失败不影响主流程——版本时间轴只是可观测性增强。
+        """
+        try:
+            src_dir = self._art_root() / task_id / "src"
+            rev = repo.create_code_revision(
+                task_id, src_dir=src_dir, trigger=trigger, round_no=round_no,
+            )
+            repo.append_event(
+                task_id,
+                "code_revision_created",
+                gate="G3_Gen",
+                payload={
+                    "version": rev.version,
+                    "trigger": trigger,
+                    "round_no": round_no,
+                    "file_count": rev.file_count,
+                    "summary": rev.summary,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("snapshot code revision failed: task=%s", task_id)
 
     # ── 内部：调度单个 Agent ─────────────────────────
     def _run_sandbox_for_stage(self, task_id: str, gate: str) -> RunOutcome:
