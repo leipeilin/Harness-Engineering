@@ -26,7 +26,7 @@
   "overview": "一段 ≤ 600 字的设计概述（讲清楚该 spec 要交付什么、为什么这样拆 FR）",
   "frs": [
     {
-      "fr_id": "FR-01-<slug>",
+      "fr_id": "FR-01-create-article",
       "endpoint": "POST /api/v1/<resource>",
       "summary": "一句话业务目的",
       "input": { "field_name": "string/required/max=64" },
@@ -82,7 +82,7 @@
 - FR 数量由 acceptance_criteria 驱动：**每条验收点至少对应 1 个 FR**（可合并强相关的验收点到同一 FR，但不允许遗漏）。
 - 如果 acceptance_criteria 只有 1 条，则只给 1 个 FR；如果有 4 条，通常需要 2~4 个 FR。
 - 对于「前端项目启动」「数据库配置预留」等非 HTTP 端点类验收点，使用虚拟端点占位（如 `GET /api/v1/health`），并在 postconditions 中描述实际验收行为。
-- `fr_id` 格式 `FR-XX` 或 `FR-XX-<slug>`，`XX` 为两位数字；slug 用小写英文+下划线，例如 `FR-01-hello`、`FR-02-create_task`。
+- `fr_id` 格式 `FR-XX` 或 `FR-XX-<slug>`，`XX` 为两位数字；slug 用**小写英文**，可用下划线或连字符，必须以字母/数字开头。例如 `FR-01-hello`、`FR-02-create-article`、`FR-03-list_orders` 都合法；`FR-01-CreateArticle`（大写）和 `FR-01--foo`（分隔符开头）非法。
 - `endpoint` 必须匹配正则 `^(GET|POST|PUT|PATCH|DELETE) /api/v[0-9]+/[A-Za-z0-9/_\-{}]+$`。对"不对外暴露 HTTP 端点"的 CLI / 纯函数 / 打印类需求，仍用 `POST /api/v1/<name>` 的虚拟端点占位（下游 Generator 允许虚拟端点）。
 - `input` / `output` 至少各 1 项。字段值必须是紧凑字符串规格，形如：
   - `"string/required/max=200"`

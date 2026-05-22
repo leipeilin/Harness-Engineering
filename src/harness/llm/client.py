@@ -40,7 +40,11 @@ from harness.llm.errors import (
     SchemaViolationError,
 )
 from harness.llm.errors import TimeoutError as LLMTimeoutError
-from harness.llm.schemas import CachedResponse, schema_example
+from harness.llm.schemas import (
+    CachedResponse,
+    extract_pattern_violations,
+    schema_example,
+)
 
 logger = logging.getLogger("harness.llm.client")
 
@@ -298,15 +302,36 @@ class LLMClient:
                         raw=raw_json,
                         detail=last_error_detail,
                     ) from exc
-                # 构造 "带错重问" 的 user 消息
+                # 构造 "带错重问" 的 user 消息：
+                # 1. 字段级违例（pattern 不匹配）逐条说明 loc + 输入 + 合规样例 + hint
+                # 2. 附 schema example 兜底
                 example = schema_example(response_schema)
-                current_user = (
-                    f"{user}\n\n"
-                    f"[重试修正] 上一次输出不满足 JSON schema。\n"
-                    f"错误详情: {last_error_detail[:500]}\n"
-                    f"请严格输出与下列示例同形状的 JSON，不要包裹 ```json``` 代码块：\n"
-                    f"{json.dumps(example, ensure_ascii=False)}"
-                )
+                violations = extract_pattern_violations(exc)
+                if violations:
+                    lines = ["[重试修正] 上一次输出有以下字段未通过 schema 校验，请按提示修复："]
+                    for v in violations:
+                        lines.append(
+                            f"- 字段路径 `{v['loc']}`：当前值 `{v.get('input')!r}`，"
+                            f"必须匹配正则 `{v['pattern']}`。"
+                        )
+                        if v.get("sample"):
+                            lines.append(f"  · 合规样例：`{v['sample']}`")
+                        if v.get("hint"):
+                            lines.append(f"  · 说明：{v['hint']}")
+                    lines.append(
+                        "其它字段保持原意不变，**只**修复上述违规字段后重新输出完整 JSON"
+                        "（不要包裹 ```json``` 代码块）。"
+                    )
+                    current_user = f"{user}\n\n" + "\n".join(lines)
+                else:
+                    # 非 pattern 类违例：退回原版"贴错误详情 + schema 形状例子"
+                    current_user = (
+                        f"{user}\n\n"
+                        f"[重试修正] 上一次输出不满足 JSON schema。\n"
+                        f"错误详情: {last_error_detail[:500]}\n"
+                        f"请严格输出与下列示例同形状的 JSON，不要包裹 ```json``` 代码块：\n"
+                        f"{json.dumps(example, ensure_ascii=False)}"
+                    )
         # 不会到这
         raise SchemaViolationError("schema retry loop exited unexpectedly")
 

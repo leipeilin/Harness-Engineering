@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 class CachedResponse(BaseModel):
@@ -51,7 +51,10 @@ class PlannerOutput(BaseModel):
 # - errors 是 LLM 给出的错误码名单；跨文件登记校验仍由下游 validate_spec 完成
 # - 四维可行性用枚举 ("PASS" / "WARN" / "FAIL")，避免 LLM 胡写
 _ENDPOINT_PATTERN = r"^(GET|POST|PUT|PATCH|DELETE) /api/v[0-9]+/[A-Za-z0-9/_\-{}]+$"
-_FR_ID_PATTERN = r"^FR-[0-9]{2}(-[0-9]{2})?(-[a-z0-9_]+)?$"
+# fr_id slug 段同时允许 snake_case 与 kebab-case：LLM 在 REST 类需求里默认会
+# 给 kebab-case（create-article），早期只允许下划线导致 schema retry 反复失败。
+# 约束：slug 首字符必须是字母/数字（不能 `-`/`_` 起头），后续允许 a-z0-9_-。
+_FR_ID_PATTERN = r"^FR-[0-9]{2}(-[0-9]{2})?(-[a-z0-9][a-z0-9_-]*)?$"
 _ERROR_CODE_PATTERN = r"^E_[A-Z][A-Z0-9_]+$"
 
 
@@ -494,6 +497,62 @@ def schema_example(model_cls: type[BaseModel]) -> dict[str, Any]:
     return example
 
 
+# ── 字段级正则 → 合规样例（用于 schema retry 反馈给 LLM） ─────────
+# 关键观察：pydantic 报错只给 `pattern '...'`，LLM 不擅长字符级比对正则。
+# 给一个具体合规样例 + 自然语言提示，能显著提升一次重试的成功率。
+_PATTERN_TO_HINT: dict[str, dict[str, str]] = {
+    _FR_ID_PATTERN: {
+        "sample": "FR-01-create-article",
+        "hint": (
+            "fr_id 形如 'FR-XX-<slug>'：XX 必须是两位数字；slug 用小写字母/数字开头，"
+            "可含小写字母/数字/下划线/连字符。"
+            "合法示例：FR-01、FR-01-hello、FR-02-create-article、FR-03-list_orders；"
+            "非法：FR-01-CreateArticle（大写）、FR-01--foo（分隔符开头）。"
+        ),
+    },
+    _ENDPOINT_PATTERN: {
+        "sample": "POST /api/v1/articles",
+        "hint": (
+            "endpoint 必须以 HTTP 方法开头 + 空格 + /api/vN/<path>。"
+            "示例：'GET /api/v1/users'、'POST /api/v1/articles/{id}'。"
+        ),
+    },
+    _ERROR_CODE_PATTERN: {
+        "sample": "E_VALIDATION_ERROR",
+        "hint": (
+            "错误码以 'E_' 开头 + 大写字母/数字/下划线，例如 E_VALIDATION_ERROR、E_NOT_FOUND。"
+        ),
+    },
+}
+
+
+def extract_pattern_violations(exc: ValidationError) -> list[dict[str, Any]]:
+    """从 pydantic ValidationError 中筛出 string_pattern_mismatch 类违例。
+
+    返回结构：``[{"loc": "frs.0.fr_id", "pattern": "...", "input": "...",
+                  "sample": "...", "hint": "..."}, ...]``
+
+    ``sample`` / ``hint`` 来自 :data:`_PATTERN_TO_HINT`；未注册的 pattern 这两项为空，
+    LLM 看到 pattern + input 仍能尝试自纠。
+    """
+    out: list[dict[str, Any]] = []
+    for err in exc.errors():
+        if err.get("type") != "string_pattern_mismatch":
+            continue
+        ctx = err.get("ctx") or {}
+        pattern = ctx.get("pattern") or ""
+        loc = ".".join(str(x) for x in err.get("loc", ()))
+        info = _PATTERN_TO_HINT.get(pattern, {})
+        out.append({
+            "loc": loc,
+            "pattern": pattern,
+            "input": err.get("input"),
+            "sample": info.get("sample", ""),
+            "hint": info.get("hint", ""),
+        })
+    return out
+
+
 __all__ = [
     "CachedResponse",
     "PlannerOutput",
@@ -511,4 +570,5 @@ __all__ = [
     "ObserverOutput",
     "DebuggerOutput",
     "schema_example",
+    "extract_pattern_violations",
 ]
