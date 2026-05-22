@@ -78,6 +78,96 @@ def _persist_runtime_json(task_dir: Path, report: RuntimeReport) -> None:
         logger.warning("write runtime.json failed: %s", exc)
 
 
+# ── P4：NODE_VITE 前置准备 ─────────────────────────────────
+def _which(prog: str) -> str | None:
+    import shutil
+    return shutil.which(prog)
+
+
+def _prepare_node_env(task_dir: Path, cfg: SandboxConfig) -> RuntimeReport | None:
+    """对 node_vite 任务做"先于 vite 启动"的环境准备。
+
+    返回 ``None`` 表示"准备就绪，可以让 runner 跑"；返回 ``RuntimeReport`` 则是
+    一个已经注定失败的报告（facade 直接落盘并返回，不再调 runner）。
+
+    步骤：
+    1. 项目须有 ``src`` 或 ``package.json``——否则视为 detect 误判，回退 UNSUPPORTED
+    2. ``node`` / ``npm`` 必须在 PATH；缺一即 ENV_FAIL（提示用户安装 Node）
+    3. 若 ``package.json`` 存在但 ``node_modules`` 缺失 → ``npm install --silent``
+       超时阈值取 ``cold_start_budget_sec * 3``，最少 90s
+    """
+    import subprocess as _sp
+    src = task_dir / "src"
+    pkg = task_dir / "package.json"
+    pkg_in_src = src / "package.json"
+    if not src.is_dir() and not pkg.is_file():
+        rep = RuntimeReport(
+            failure_class=FailureClass.UNSUPPORTED.value,
+            runtime_kind=RuntimeKind.NODE_VITE.value,
+            error_message="node_vite 任务但缺 src/ 与 package.json",
+        )
+        return rep
+
+    if _which("node") is None or _which("npm") is None:
+        rep = RuntimeReport(
+            failure_class=FailureClass.ENV_FAIL.value,
+            runtime_kind=RuntimeKind.NODE_VITE.value,
+            error_message="本机未安装 Node.js（需要 node + npm 才能运行 vite 预览）",
+            debugger_hint="请安装 Node 18+；或将任务实现切换为 static_html / python_http",
+        )
+        return rep
+
+    target_pkg = pkg if pkg.is_file() else (pkg_in_src if pkg_in_src.is_file() else None)
+    if target_pkg is None:
+        # 没有 package.json，纯 vue/ts 文件不能直接 vite —— 视为 ENV_FAIL
+        rep = RuntimeReport(
+            failure_class=FailureClass.ENV_FAIL.value,
+            runtime_kind=RuntimeKind.NODE_VITE.value,
+            error_message="未找到 package.json，无法 npm install + vite",
+            debugger_hint="Generator 应在 src/ 或任务根目录生成 package.json（含 dev: vite）",
+        )
+        return rep
+
+    pkg_dir = target_pkg.parent
+    node_modules = pkg_dir / "node_modules"
+    if node_modules.is_dir():
+        return None  # 已就绪
+
+    timeout = max(90, cfg.cold_start_budget_sec * 3)
+    try:
+        completed = _sp.run(  # noqa: S603 — 受信任的 npm install
+            ["npm", "install", "--silent", "--no-audit", "--no-fund"],
+            cwd=str(pkg_dir),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except _sp.TimeoutExpired:
+        return RuntimeReport(
+            failure_class=FailureClass.ENV_FAIL.value,
+            runtime_kind=RuntimeKind.NODE_VITE.value,
+            error_message=f"npm install 超时（>{timeout}s）",
+            debugger_hint="网络可能受限；可在本机预先 npm install 后重试，或手动设置 npm 镜像",
+        )
+    except FileNotFoundError as exc:
+        return RuntimeReport(
+            failure_class=FailureClass.ENV_FAIL.value,
+            runtime_kind=RuntimeKind.NODE_VITE.value,
+            error_message=f"npm 启动失败：{exc}",
+        )
+
+    if completed.returncode != 0:
+        tail = (completed.stderr or completed.stdout or "")[-2048:]
+        return RuntimeReport(
+            failure_class=FailureClass.ENV_FAIL.value,
+            runtime_kind=RuntimeKind.NODE_VITE.value,
+            error_message=f"npm install 失败 exit_code={completed.returncode}",
+            log_tail=tail,
+            debugger_hint="检查 package.json 依赖列表与 npm 镜像配置",
+        )
+    return None
+
+
 def run_sandbox_for_task(
     *,
     task_id: str,
@@ -116,6 +206,14 @@ def run_sandbox_for_task(
 
     actual_runner = runner or _select_runner(cfg)
 
+    # P4: NODE_VITE 环境准备——缺 node_modules 时先跑 npm install
+    # 失败会倒成 ENV_FAIL；npm 未安装会被提示
+    if kind == RuntimeKind.NODE_VITE:
+        prep = _prepare_node_env(task_dir, cfg)
+        if prep is not None:
+            _persist_runtime_json(task_dir, prep)
+            return prep
+
     request = SandboxRunRequest(
         task_id=task_id,
         task_dir=task_dir,
@@ -126,7 +224,11 @@ def run_sandbox_for_task(
         cpu_limit=cfg.cpu_limit,
         mem_limit_mb=cfg.mem_limit_mb,
         wall_timeout_sec=cfg.wall_timeout_sec,
-        cold_start_budget_sec=cfg.cold_start_budget_sec,
+        cold_start_budget_sec=(
+            max(cfg.cold_start_budget_sec, 90)
+            if kind == RuntimeKind.NODE_VITE
+            else cfg.cold_start_budget_sec
+        ),
         max_env_retries=cfg.max_env_retries,
         keep_alive=keep_alive,
     )
