@@ -228,6 +228,12 @@ class Architect(BaseAgent):
             acceptance_criteria=taskcard.get("acceptance_criteria") or [],
             write_scope=taskcard.get("write_scope") or [],
             planner_reasoning=taskcard.get("planner_reasoning") or "",
+            # 方案 A：Planner 提供的扩展上下文（旧任务卡里这些字段可能不存在，
+            # taskcard.get(...) or [] 已做向后兼容）
+            non_functional_requirements=taskcard.get("non_functional_requirements") or [],
+            assumptions=taskcard.get("assumptions") or [],
+            open_questions=taskcard.get("open_questions") or [],
+            context_hints=taskcard.get("context_hints") or {},
             error_registry=_load_error_registry(),
             spec_feedback=spec_feedback,
             previous_spec=previous_spec,

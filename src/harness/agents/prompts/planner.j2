@@ -17,12 +17,21 @@
 从下方「原始需求」中提炼出结构化任务卡（TaskCard），供后续 Architect / Generator 使用。
 
 ## 何时提出澄清问题
-如果需求满足以下任一条件，请在 `questions` 字段列出具体问题（**最多 3 条**），并将其余字段填写为合理占位值：
-- 核心功能描述模糊，无法确定实现边界（例如"做一个系统"）
-- 缺少关键技术约束（例如语言/框架/数据库未指定，且有多种合理选择）
-- 存在明显矛盾或不可行的要求
+questions 是唯一能阻断流水线的通道。请重点区分三种场景：
 
-如果需求足够清晰，`questions` 必须为空列表 `[]`，直接输出完整任务卡。
+1. **提出问题（骑在 questions）**——仅限以下三种，最多 3 条：
+   - 核心功能描述模糊、无法确定实现边界（例如“做一个系统”）
+   - 缺少关键技术约束且选择后果重大（例如语言/数据库未指定且不同选项不兼容）
+   - 存在明显矛盾或不可行的要求
+
+2. **用户明示授权你自决（“你来定”、“其余你适当补充”）——【不】要写 questions！**
+   - 必须把你的决定写到 `assumptions`（假设列表）。
+   - 示例：用户说“界面你来决定” → assumptions 中写
+     「采用 Vue 3 + Vite，主页为文章列表，/admin 路由为后台管理」。
+
+3. **需求模糊但存在合理默认选择**——同上，选一个默认值并写到 assumptions，不要问用户。
+
+需求足够清晰时，`questions` 必须为空列表 `[]`，直接输出完整任务卡。
 
 ## 输出规范（必读）
 1. 只输出**一个 JSON 对象**，不要包裹 ```json``` 代码块，不要输出多余文字。
@@ -41,7 +50,24 @@
     "可测的验收点 2（例如：至少 1 条 pytest 用例覆盖 happy path）"
   ],
   "reasoning": "一段 ≤ 80 字的拟制依据（调试用，可留空字符串）",
-  "questions": []
+  "questions": [],
+  "non_functional_requirements": [
+    "例如：单用户，QPS<10，SQLite 本地单文件",
+    "例如：后台管理需 Basic Auth 鉴权"
+  ],
+  "assumptions": [
+    "例如：采用 Vue 3 + Vite + Vue Router，pinia 作为状态管理",
+    "例如：后端用 FastAPI + SQLModel，阅读次数为 articles 表的单计数字段"
+  ],
+  "open_questions": [
+    "例如：后期是否需要多用户 / OAuth 登录（不阻断这一版）"
+  ],
+  "context_hints": {
+    "domain": "个人博客",
+    "user_role_count": "单管理员 + 匿名访问者",
+    "deployment_target": "本地运行，不要求容器化",
+    "data_scale": "<1k 文章"
+  }
 }
 ```
 
@@ -55,7 +81,11 @@
   "questions": [
     "请问目标编程语言是 Python 还是其他语言？",
     "需要支持哪种数据库（SQLite / PostgreSQL / MySQL）？"
-  ]
+  ],
+  "non_functional_requirements": [],
+  "assumptions": [],
+  "open_questions": [],
+  "context_hints": {}
 }
 ```
 
@@ -64,6 +94,8 @@
 - `acceptance_criteria` 必须 ≥ 2 条，**每一条都可被自动化测试验证**。禁止出现"代码质量好""文档清晰"这类主观项。
 - `title` 只能是名词短语，不要带句号；不要泄露 API 密钥/个人信息；不要使用 emoji。
 - `questions` 有内容时，每条问题必须具体、可回答，不超过 80 字。
+- `non_functional_requirements` / `assumptions` 不是必填，但当需求略微复杂（多于 3 个验收点）时应给到该给的信息。
+- **「你来决定 / 适当补充 / 你发挥」这类词语 = 明示授权自决 → 务必写 assumptions，**不**要以此为由写 questions。
 
 ## 原始需求
 """

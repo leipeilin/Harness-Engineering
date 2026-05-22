@@ -27,6 +27,10 @@ class PlannerOutput(BaseModel):
     当需求存在歧义或缺失关键信息时，LLM 应填写 questions 字段并将
     title/write_scope/acceptance_criteria 留为最小占位值；
     Planner Agent 检测到 questions 非空时会暂停流水线等待用户澄清。
+
+    方案 A：扩展 4 个可选字段，把 Planner 替用户做的隐式决策、非功能要求、
+    待 Architect 注意的待定项、领域提示显式落到任务卡，避免 Architect 凭空脑补。
+    所有新字段默认空 list/dict，旧任务卡完全向后兼容。
     """
 
     title: str = Field(..., min_length=1, max_length=120)
@@ -38,6 +42,42 @@ class PlannerOutput(BaseModel):
         description=(
             "需求存在歧义或缺失关键信息时，向用户提出的澄清问题列表（中文）。"
             "每条问题应具体、可回答。无歧义时留空列表。"
+            "**重要**：用户授权 Planner 自决（如『你来定』『其余功能你适当补充』）"
+            "时**不要**写到 questions，而要把你的决定写到 assumptions。"
+        ),
+    )
+    # ── 方案 A 新增字段 ────────────────────────────────────
+    non_functional_requirements: list[str] = Field(
+        default_factory=list,
+        description=(
+            "非功能性需求清单（性能/并发/数据规模/鉴权方式/部署形态/可观测性等）。"
+            "用户没明说但显然需要的，也应推断写出，每条一句话。"
+            "示例：『单用户，QPS<10』『后台需要 Basic Auth 鉴权』『SQLite 单文件，<100MB』。"
+        ),
+    )
+    assumptions: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Planner 替用户做的隐式决策列表。用户在审阅 spec 时可以纠正这些假设。"
+            "覆盖场景：用户授权自决时（『你来定』）写在这里，而不是 questions；"
+            "需求模糊但 Planner 选了一个合理默认时也写在这里。"
+            "每条形如：『前端使用 Vite + Vue Router，pinia 用于状态管理』。"
+        ),
+    )
+    open_questions: list[str] = Field(
+        default_factory=list,
+        description=(
+            "不阻断流水线但 Architect 应注意的待定项（与 questions 区别：questions 会停下问用户）。"
+            "适合写『虽然不影响这版实现但下一版要决策』的事项。"
+        ),
+    )
+    context_hints: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "自由格式的领域/上下文提示，帮 Architect 理解需求语境。"
+            "示例 key：『domain』(博客/订单/CRM)、『user_role_count』(单用户/多用户)、"
+            "『deployment_target』(本地/容器/k8s)、『data_scale』(<1k/1k-100k/>100k)。"
+            "value 是简短中文描述。"
         ),
     )
 

@@ -23,7 +23,7 @@ _SYSTEM_PROMPT = (
 class Planner(BaseAgent):
     name = "Planner"
 
-    # ── Stub 路径 ────────────────────────────────────────────────
+    # ── Stub 路径 ────────────────────────────────
     def _act(self, msg: HEMessage, ctx: AgentContext) -> AgentResult:
         taskcard = {
             "id": ctx.task_id,
@@ -39,6 +39,11 @@ class Planner(BaseAgent):
                 "CHANGES.md 描述变更",
             ],
             "requirement_digest": msg.payload.get("requirement", "")[:200],
+            # 方案 A：与 LLM 路径保持字段一致，下游 Architect 能统一读取
+            "non_functional_requirements": [],
+            "assumptions": [],
+            "open_questions": [],
+            "context_hints": {},
         }
         art = self.write(ctx, "taskcard.json", json.dumps(taskcard, ensure_ascii=False, indent=2))
         return AgentResult(
@@ -130,6 +135,12 @@ class Planner(BaseAgent):
             # 辅助字段（便于排查，下游 Architect 也会消费）
             "planner_reasoning": (llm_out.reasoning or "")[:400],
             "original_requirement": requirement[:200],
+            # 方案 A 新增字段：Planner 对需求的补充性判定
+            # （避免 Architect 凭空脑补）
+            "non_functional_requirements": list(llm_out.non_functional_requirements or []),
+            "assumptions": list(llm_out.assumptions or []),
+            "open_questions": list(llm_out.open_questions or []),
+            "context_hints": dict(llm_out.context_hints or {}),
         }
         art = self.write(
             ctx,
@@ -142,7 +153,9 @@ class Planner(BaseAgent):
             f"tokens_in={cost.tokens_in}, tokens_out={cost.tokens_out}, "
             f"cache_hit={cost.cache_hit}, usd={cost.usd:.6f}",
             f"Planner(llm): 产出 title='{llm_out.title[:40]}' "
-            f"acceptance_criteria×{len(llm_out.acceptance_criteria)}",
+            f"acceptance_criteria×{len(llm_out.acceptance_criteria)} "
+            f"NFR×{len(llm_out.non_functional_requirements or [])} "
+            f"assumptions×{len(llm_out.assumptions or [])}",
             "Planner(llm): taskcard.json 已落盘",
         ]
         return AgentResult(
