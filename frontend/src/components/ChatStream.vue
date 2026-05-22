@@ -203,6 +203,7 @@ const isEmpty = computed(() => !currentTask.value && messages.value.length === 0
           <RuntimeCard
             v-else-if="m.card.type === 'runtime'"
             :runtime="m.card.runtime"
+            :task-id="currentTask?.id ?? null"
           />
 
           <!-- Gate 进度卡（仅 started 显示，避免重复） -->

@@ -34,7 +34,7 @@ if _env_file.exists():
         if _k and _k not in os.environ:
             os.environ[_k] = _v
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -1103,6 +1103,196 @@ async def get_runtime_log(task_id: str, tail: int = 16384):
     if len(text) > tail:
         text = "# ...(head truncated)...\n" + text[-tail:]
     return {"task_id": task_id, "size": len(text), "content": text}
+
+
+# ── P2：实时预览（keep-alive 沙箱 + 反向代理） ───────────────
+# 设计要点：
+# - 启动：调 facade.run_sandbox_for_task(keep_alive=True)，OK 后会话被 SessionManager 接管
+# - 反代：把 /api/tasks/{tid}/preview/proxy/{path} 透传到 127.0.0.1:port
+# - TTL+并发由 SessionManager 兜底（详见 src/harness/sandbox/session.py）
+
+import httpx as _httpx
+from harness.sandbox.session import get_session_manager as _get_sm
+from harness.sandbox.facade import run_sandbox_for_task as _run_sandbox
+
+
+@app.post("/api/tasks/{task_id}/preview/start", response_model=dict)
+async def start_preview(task_id: str):
+    """启动 keep-alive 沙箱，返回 ``preview_url`` / ``proxy_path``。
+
+    阻塞调用：HTTP 类冷启动通常 1-30s，前端给出 loading 即可。
+    """
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    task_dir = _task_artifacts_dir(task_id)
+    if not task_dir.is_dir():
+        raise HTTPException(status_code=400, detail="任务尚未生成代码，无法预览")
+
+    # 同 task 已有活跃会话则直接返回
+    sm = _get_sm()
+    existing = sm.get(task_id)
+    if existing is not None:
+        return {
+            "task_id": task_id,
+            "status": "already_running",
+            "port": existing.port,
+            "preview_url": existing.preview_url,
+            "proxy_path": f"/api/tasks/{task_id}/preview/proxy/",
+            "runtime_kind": existing.runtime_kind,
+        }
+
+    # 同步阻塞太重，丢线程池里跑（避免阻塞事件循环）
+    report = await asyncio.to_thread(
+        _run_sandbox,
+        task_id=task_id,
+        task_dir=task_dir,
+        keep_alive=True,
+    )
+
+    if report.failure_class != "ok":
+        return {
+            "task_id": task_id,
+            "status": "failed",
+            "failure_class": report.failure_class,
+            "error_message": report.error_message,
+            "log_tail": report.log_tail,
+            "runtime_kind": report.runtime_kind,
+        }
+
+    return {
+        "task_id": task_id,
+        "status": "running",
+        "port": report.port,
+        "preview_url": report.preview_url,
+        "proxy_path": f"/api/tasks/{task_id}/preview/proxy/",
+        "runtime_kind": report.runtime_kind,
+    }
+
+
+@app.post("/api/tasks/{task_id}/preview/stop", response_model=dict)
+async def stop_preview(task_id: str):
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    sm = _get_sm()
+    stopped = sm.stop(task_id)
+    return {"task_id": task_id, "stopped": stopped}
+
+
+@app.get("/api/tasks/{task_id}/preview/status", response_model=dict)
+async def preview_status(task_id: str):
+    if repo.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail=f"任务 {task_id} 不存在")
+    sm = _get_sm()
+    sess = sm.get(task_id, touch=False)
+    if sess is None:
+        return {"task_id": task_id, "status": "stopped"}
+    return {
+        "task_id": task_id,
+        "status": "running",
+        "port": sess.port,
+        "preview_url": sess.preview_url,
+        "proxy_path": f"/api/tasks/{task_id}/preview/proxy/",
+        "started_at": sess.started_at,
+        "last_access_at": sess.last_access_at,
+        "runtime_kind": sess.runtime_kind,
+    }
+
+
+# ── 反向代理 ────────────────────────────────────────────
+# 把 /api/tasks/{tid}/preview/proxy/{path} → http://127.0.0.1:{port}/{path}
+# 不做 WebSocket（P2 范围内静态/HTTP 即可，复杂 SPA 后续可升级）。
+
+# 这些请求头是逐跳头，禁止透传给上游（HTTP/1.1 RFC 7230 §6.1）
+_HOP_BY_HOP = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "host",
+    "content-length",
+}
+
+
+async def _proxy_to_upstream(
+    *,
+    task_id: str,
+    sub_path: str,
+    request: Request,
+) -> Response:
+    sm = _get_sm()
+    sess = sm.get(task_id)
+    if sess is None:
+        raise HTTPException(status_code=409, detail="预览会话未启动或已过期，请重新点击预览")
+
+    upstream_url = f"http://127.0.0.1:{sess.port}/{sub_path}"
+    if request.url.query:
+        upstream_url = f"{upstream_url}?{request.url.query}"
+
+    # 透传请求头（剔除逐跳头 + Host）
+    fwd_headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.lower() not in _HOP_BY_HOP
+    }
+
+    body = await request.body()
+    method = request.method
+
+    try:
+        async with _httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+            upstream = await client.request(
+                method,
+                upstream_url,
+                content=body if body else None,
+                headers=fwd_headers,
+            )
+    except _httpx.ConnectError:
+        raise HTTPException(
+            status_code=502,
+            detail="预览会话上游不可达（进程可能已退出）",
+        )
+    except _httpx.ReadTimeout:
+        raise HTTPException(status_code=504, detail="预览会话上游响应超时")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"预览代理失败：{exc}") from exc
+
+    # 透传响应头（剔除逐跳头），保留 content-type / cache-control / location 等
+    out_headers = {
+        k: v
+        for k, v in upstream.headers.items()
+        if k.lower() not in _HOP_BY_HOP and k.lower() != "content-encoding"
+    }
+    # iframe 嵌入：移除阻挡同源嵌入的策略头
+    for blocking in ("x-frame-options", "content-security-policy"):
+        out_headers.pop(blocking, None)
+
+    return Response(
+        content=upstream.content,
+        status_code=upstream.status_code,
+        headers=out_headers,
+        media_type=upstream.headers.get("content-type"),
+    )
+
+
+@app.api_route(
+    "/api/tasks/{task_id}/preview/proxy/{sub_path:path}",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
+)
+async def preview_proxy(task_id: str, sub_path: str, request: Request):
+    return await _proxy_to_upstream(task_id=task_id, sub_path=sub_path, request=request)
+
+
+@app.api_route(
+    "/api/tasks/{task_id}/preview/proxy",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
+)
+async def preview_proxy_root(task_id: str, request: Request):
+    """处理无尾斜杠的根路径（避免 308 重定向丢失会话头）。"""
+    return await _proxy_to_upstream(task_id=task_id, sub_path="", request=request)
 
 
 if __name__ == "__main__":

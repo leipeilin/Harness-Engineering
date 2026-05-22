@@ -129,13 +129,43 @@ class SubprocessRunner:
             report.diagnostics.append(repr(exc))
         finally:
             report.duration_sec = round(time.monotonic() - started_at, 2)
-            if proc is not None and proc.poll() is None:
-                _terminate(proc)
-                report.exit_code = proc.returncode
-            elif proc is not None:
-                report.exit_code = proc.returncode
-            log_fp.write("\n----- END PROCESS OUTPUT -----\n")
-            log_fp.close()
+            # P2: HTTP 类 + keep_alive=True + 探活 OK → 保留进程，上层 SessionManager 接管
+            keep_session = (
+                request.keep_alive
+                and report.failure_class == FailureClass.OK.value
+                and proc is not None
+                and proc.poll() is None
+                and request.runtime_kind != RuntimeKind.PYTHON_CLI
+            )
+            if keep_session:
+                _proc_ref = proc
+                _logfp_ref = log_fp
+
+                def _cleanup() -> None:
+                    try:
+                        if _proc_ref.poll() is None:
+                            _terminate(_proc_ref)
+                    finally:
+                        try:
+                            _logfp_ref.write("\n----- SESSION END -----\n")
+                            _logfp_ref.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+
+                # 把 proc 与 cleanup 通过 _session_handle 交给 facade 层
+                report._session_handle = {  # type: ignore[attr-defined]
+                    "proc": proc,
+                    "cleanup": _cleanup,
+                }
+                # 注意：此时不关 log_fp，进程仍会持续往里写
+            else:
+                if proc is not None and proc.poll() is None:
+                    _terminate(proc)
+                    report.exit_code = proc.returncode
+                elif proc is not None:
+                    report.exit_code = proc.returncode
+                log_fp.write("\n----- END PROCESS OUTPUT -----\n")
+                log_fp.close()
 
         # 截尾日志填到 report.log_tail
         try:

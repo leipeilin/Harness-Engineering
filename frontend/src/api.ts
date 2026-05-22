@@ -124,6 +124,36 @@ export const api = {
     http<{ task_id: string; size: number; content: string }>(
       `/api/tasks/${taskId}/runtime/log?tail=${tail}`,
     ),
+
+  // P2：实时预览（keep-alive 沙箱 + 反向代理）
+  startPreview: (taskId: string) =>
+    http<{
+      task_id: string;
+      status: "running" | "already_running" | "failed";
+      port?: number;
+      preview_url?: string;
+      proxy_path?: string;
+      runtime_kind?: string;
+      failure_class?: string;
+      error_message?: string;
+      log_tail?: string;
+    }>(`/api/tasks/${taskId}/preview/start`, { method: "POST" }),
+  stopPreview: (taskId: string) =>
+    http<{ task_id: string; stopped: boolean }>(
+      `/api/tasks/${taskId}/preview/stop`,
+      { method: "POST" },
+    ),
+  previewStatus: (taskId: string) =>
+    http<{
+      task_id: string;
+      status: "running" | "stopped";
+      port?: number;
+      preview_url?: string;
+      proxy_path?: string;
+      runtime_kind?: string;
+      started_at?: number;
+      last_access_at?: number;
+    }>(`/api/tasks/${taskId}/preview/status`),
 };
 
 // ─────────────── SSE 客户端（带自动重连 + 取消） ───────────────

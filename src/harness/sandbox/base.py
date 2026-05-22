@@ -88,8 +88,15 @@ class RuntimeReport:
     # 给 Debugger 的提示（boot_fail / runtime_business_err 时填）
     debugger_hint: str = ""
 
+    # P2：keep-alive 运行时句柄（仅当 keep_alive=True 且探活 OK 时填；不序列化）
+    # 存放为 private 属性，``to_dict()`` 会过滤掉。
+    # 结构：{'proc': subprocess.Popen, 'cleanup': callable | None}
+    _session_handle: dict | None = field(default=None, repr=False, compare=False)
+
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        # 过滤 “_” 开头的 private 字段 + 不可序列化的 callable
+        return {k: v for k, v in d.items() if not k.startswith("_")}
 
     @property
     def ok(self) -> bool:
@@ -129,6 +136,9 @@ class SandboxRunRequest:
     cold_start_budget_sec: int = 30
     # env_fail 本地重试上限
     max_env_retries: int = 2
+    # P2：HTTP 类探活成功后是否保活进程（让 SessionManager 接管）
+    # subprocess_runner 为 True 时不 kill，并在 RuntimeReport._session_handle 中交出 proc
+    keep_alive: bool = False
 
 
 class SandboxRunner(Protocol):

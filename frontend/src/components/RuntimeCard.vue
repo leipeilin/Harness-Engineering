@@ -11,10 +11,17 @@
  */
 import { computed, ref } from "vue";
 import type { RuntimeReport } from "@/types";
+import { usePreviewStore } from "@/stores/previewStore";
 
-const props = defineProps<{ runtime: RuntimeReport }>();
+const props = defineProps<{ runtime: RuntimeReport; taskId?: string | null }>();
 
+const previewStore = usePreviewStore();
 const showLog = ref(false);
+
+function openPreview() {
+  if (!props.taskId) return;
+  previewStore.open(props.taskId);
+}
 
 const palette = computed(() => {
   switch (props.runtime.failure_class) {
@@ -119,15 +126,25 @@ const subtitleText = computed(() => {
     </div>
 
     <!-- 预览入口（仅 ok 且有 preview_url） -->
-    <div v-if="runtime.failure_class === 'ok' && runtime.preview_url" class="flex items-center gap-2">
+    <div v-if="runtime.failure_class === 'ok' && runtime.preview_url" class="flex items-center gap-2 flex-wrap">
+      <button
+        v-if="taskId"
+        type="button"
+        class="px-3 py-1.5 rounded-md bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-500 transition-colors"
+        data-testid="runtime-open-preview"
+        @click="openPreview"
+      >
+        🔗 在面板中预览
+      </button>
       <a
         :href="runtime.preview_url"
         target="_blank"
         rel="noopener noreferrer"
-        class="px-3 py-1.5 rounded-md bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-500 transition-colors"
-        data-testid="runtime-open-preview"
+        class="text-[11px] text-[var(--text-3)] underline decoration-dotted"
+        data-testid="runtime-open-preview-direct"
+        title="直接在新标签页打开（仅在沙箱还活着时可用）"
       >
-        🔗 打开预览（{{ runtime.preview_url }}）
+        直接跳转 {{ runtime.preview_url }}
       </a>
       <span
         v-if="runtime.probe_status_code"

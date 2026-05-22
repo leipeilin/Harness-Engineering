@@ -84,10 +84,15 @@ def run_sandbox_for_task(
     task_dir: Path,
     config: SandboxConfig | None = None,
     runner: SandboxRunner | None = None,
+    keep_alive: bool = False,
 ) -> RuntimeReport:
     """对单个任务跑一次沙箱（含 env_fail 的本地 retry）。
 
     ``runner`` 参数主要用于测试注入；正常调用应让 facade 自动选 Runner。
+
+    当 ``keep_alive=True`` 且 HTTP 探活成功时，会把进程交给
+    :class:`harness.sandbox.session.SessionManager` 接管，调用方可通过
+    ``preview_url`` 反代访问；老会话（同 task_id）会被自动回收。
     """
     cfg = config or load_sandbox_config()
 
@@ -123,6 +128,7 @@ def run_sandbox_for_task(
         wall_timeout_sec=cfg.wall_timeout_sec,
         cold_start_budget_sec=cfg.cold_start_budget_sec,
         max_env_retries=cfg.max_env_retries,
+        keep_alive=keep_alive,
     )
 
     # ── 本地 env_fail 重试循环 ───────────────────────────
@@ -154,6 +160,53 @@ def run_sandbox_for_task(
         )
 
     assert last_report is not None
+    # P2: 如果是 keep_alive 的 OK，把进程交给 SessionManager
+    if (
+        keep_alive
+        and last_report.failure_class == FailureClass.OK.value
+        and getattr(last_report, "_session_handle", None) is not None
+    ):
+        try:
+            from harness.sandbox.session import SandboxSession, get_session_manager
+            import time as _time
+
+            handle = last_report._session_handle  # type: ignore[attr-defined]
+            assert isinstance(handle, dict)
+            now = _time.time()
+            sess = SandboxSession(
+                task_id=task_id,
+                port=last_report.port or 0,
+                pid=last_report.pid or 0,
+                started_at=now,
+                last_access_at=now,
+                runtime_kind=last_report.runtime_kind,
+                isolation=last_report.isolation,
+                proc=handle.get("proc"),
+                _cleanup=handle.get("cleanup"),
+            )
+            try:
+                get_session_manager().register(sess)
+                logger.info(
+                    "sandbox session registered: task=%s port=%s", task_id, sess.port
+                )
+            except RuntimeError as exc:
+                # 并发上限 → 锁会话席位，立即收拾进程避免泄露
+                logger.warning("session register rejected: %s; cleaning up", exc)
+                cb = handle.get("cleanup")
+                if cb is not None:
+                    try:
+                        cb()
+                    except Exception:  # noqa: BLE001
+                        logger.exception("cleanup raised")
+                last_report.failure_class = FailureClass.ENV_FAIL.value
+                last_report.error_message = str(exc)
+        finally:
+            # 丢弃 handle 引用，避免后续被重复取用
+            try:
+                last_report._session_handle = None  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001
+                pass
+
     _persist_runtime_json(task_dir, last_report)
     return last_report
 

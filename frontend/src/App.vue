@@ -5,6 +5,7 @@ import GateTimeline from "@/components/GateTimeline.vue";
 import TaskSidebar from "@/components/TaskSidebar.vue";
 import ChatStream from "@/components/ChatStream.vue";
 import ChatComposer from "@/components/ChatComposer.vue";
+import PreviewPanel from "@/components/PreviewPanel.vue";
 import { useTaskStore } from "@/stores/taskStore";
 
 const store = useTaskStore();
@@ -35,5 +36,6 @@ onUnmounted(() => {
       </section>
       <TaskSidebar />
     </main>
+    <PreviewPanel />
   </div>
 </template>
